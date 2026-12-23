@@ -9,6 +9,10 @@ MUT = [
     ("!game.user.isGM || ", ""), (" || !Number.isInteger(changes.round)", ""), ("=== -1) next", "=== 1) next"), ("Math.max(passed, combat.round)", "combat.round"),
     ("else if (!options.direction) next = 0;", ""), ("if (next !== passed) ", ""), ("options.direction === 1 && ", ""), ("update.round <= passedRound(combat)", "update.round < passedRound(combat)"),
     ("update.round <= passedRound(combat)", "false"), ("{ ...update, round: 0 }", "{}"), ("round: 0 }", "}"), ('fn.name === "bound updateCombat"', "true"), ("if (!entry) return console", "if (!entry) console"),
+    ("  restoreTurns();\n", ""), (".finally(saveTurns)", ""), ("${game.world.id}", ""), ('typeof CombatHelpers === "undefined" ? undefined : ', ""),
+    (".filter(([id]) => game.combats.has(id))", ""), ("if (!live) return;", ""), ("!combat || live[id]", "live[id]"), ("!combat || live[id]", "!combat"),
+    ("Math.max(combat.round, passedRound(combat))", "combat.round"), ("Math.max(combat.round, passedRound(combat))", "passedRound(combat)"), ("marks.every(round => round <= reached)", "true"),
+    ("...Object.values(tracker.startTurn), ", ""), (", ...Object.values(tracker.endTurn)", ""), ("?? {};\n    if", ";\n    if"),
     ("getFlag(MODULE, PASSED) ?? 0", "getFlag(MODULE, PASSED)"),
 ]
 
