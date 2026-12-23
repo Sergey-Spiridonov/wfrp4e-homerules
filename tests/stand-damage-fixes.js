@@ -8,12 +8,26 @@ process.on("unhandledRejection", e => { console.error(e); process.exit(1); });
 const ok = (value, want, label) => { assert.deepStrictEqual(value, want, label); n++; };
 
 const STUB = `
-  async applyDamage(damage, { opposedTest, damageType, loc = "body", createMessage = false } = {}) {
+  async applyDamage(damage, { opposedTest, damageType, loc = "body", weaponProperties = {}, createMessage = false } = {}) {
     if (!damage && !opposedTest?.result.damage?.value) return "<b>Error</b>";
     if (loc == "roll") loc = (await game.wfrp4e.tables.rollTable("hitloc", { hideDSN: true })).result;
     let newWounds = this.status.wounds.value;
     await Promise.all(this.runScripts("preTakeDamage", {}));
-    const args = { actor: this, opposedTest, loc, totalWoundLoss: damage || opposedTest.result.damage.value, critModifier: 0, abort: false, ward: this.status.ward.value, wardRoll: 5 };
+    let loss = damage || opposedTest.result.damage.value;
+    if (damageType === 0) {
+      const { layers } = this.status.armour[loc], ap = { value: 0, ignored: 0, details: [] }, roll = opposedTest?.attackerTest.result, q = weaponProperties.qualities ?? {};
+      let zzap = q.zzap ? 1 : 0;
+      for (const l of layers) {
+        ap.value += l.value; zzap = q.zzap ? 1 : 0;
+        if ((roll?.critical && q.impale && l.weakpoints) || ((roll?.roll % 2 == 0 || roll?.critical) && l.partial)) ap.ignored += l.value;
+        else if (q.zzap && l.metal) zzap += l.value;
+      }
+      ap.ignored += zzap; if (zzap) ap.details.push(game.i18n.format("BREAKDOWN.Zzap", { ignored: zzap }));
+      this.runScripts("computeTakeDamageModifiers", { opposedTest, weaponProperties, AP: { layers }, modifiers: { ap } });
+      loss = Math.max(1, loss - Math.max(0, ap.value - ap.ignored));
+      this.lines = ap.details;
+    }
+    const args = { actor: this, opposedTest, loc, totalWoundLoss: loss, critModifier: 0, abort: false, ward: this.status.ward.value, wardRoll: 5 };
     await Promise.all(this.runScripts("takeDamage", args));
     Hooks.call("wfrp4e:applyDamage", args);
     if (args.abort) return "" + args.abort;
@@ -44,9 +58,9 @@ function world({ patch = true, gm = true, broken = {} } = {}) {
   const w = { errors: [], warns: [], chat: [], rolls: 0, socket: [], combats: [], uuids: {}, warnings: [] };
   const events = {};
   const Hooks = { on: (k, f) => (events[k] ||= []).push(f), once: (k, f) => Hooks.on(k, f), call: (k, ...a) => (events[k] || []).forEach(f => f(...a)) };
-  class Base { async update(data = {}, operation) { w.updates = (w.updates || 0) + 1; if (this.beforeWrite) await this.beforeWrite(); await wait(4); if (this.refuse) throw new Error("нет прав"); if ("system.status.wounds.value" in data) this.status.wounds.value = data["system.status.wounds.value"]; this.last = [data, operation]; return this; } }
+  class Base { runScripts(k, a) { return this.scripts[k] ? [this.scripts[k](a)] : []; } async update(data = {}, operation) { w.updates = (w.updates || 0) + 1; if (this.beforeWrite) await this.beforeWrite(); await wait(4); if (this.refuse) throw new Error("нет прав"); if ("system.status.wounds.value" in data) this.status.wounds.value = data["system.status.wounds.value"]; this.last = [data, operation]; return this; } }
   const fromUuid = async id => (id && w.uuids[id]) || null;
-  const game = { user: { id: "u", isGM: gm }, combats: { find: f => w.combats.find(f) }, get combat() { return w.combats[0] ?? null; }, i18n: { localize: x => x, format: x => x }, settings: { get: (m, k) => (k === "homebrew" ? {} : false) },
+  const game = { user: { id: "u", isGM: gm }, combats: { find: f => w.combats.find(f) }, get combat() { return w.combats[0] ?? null; }, i18n: { localize: x => x, format: (x, d) => (d?.ignored ? `${x} ${d.ignored}` : x) }, settings: { get: (m, k) => (k === "homebrew" ? {} : false) },
     wfrp4e: { config: { DAMAGE_TYPE: { NORMAL: 0, IGNORE_AP: 1, IGNORE_TB: 2, IGNORE_ALL: 3 } }, utility: { chatDataSetup: content => ({ content }) }, tables: { async rollTable() { w.rolls++; await wait(6); return { result: "head" }; } } } };
   const ctx = vm.createContext({ Hooks, game, fromUuid, setTimeout: (f, ms) => setTimeout(f, ms / 50), clearTimeout, CONFIG: { Actor: {}, ChatMessage: {}, Dice: { randomUniform: () => 0.5 } },
     foundry: { utils: { deepClone: x => (x === undefined ? x : structuredClone(x)), mergeObject: (a, b) => Object.assign(a, b) } }, WFRP_Audio: { PlayContextAudio() {} }, warhammer: { utility: { log() {} } }, getActiveDocumentOwner: () => game.user,
@@ -62,7 +76,7 @@ function world({ patch = true, gm = true, broken = {} } = {}) {
   w.actor = (wounds, name = "Цель") => {
     const have = new Map(), armour = Object.fromEntries(["body", "head"].map(k => [k, { layers: [], value: 0 }]));
     return Object.assign(new Actor(), { type: "npc", name, uuid: name, isOwner: true, prototypeToken: { name }, status: { wounds: { value: wounds }, armour: { ...armour, shield: 0 }, ward: { value: 0 } }, characteristics: { t: { bonus: 0 } }, scripts: {}, have,
-      runScripts(k, a) { return this.scripts[k] ? [this.scripts[k](a)] : []; }, hasCondition: id => have.get(id), async addCondition(id) { have.set(id, {}); }, async removeCondition(id) { have.delete(id); }, async applyEffect() { await this.dialog?.(); },
+hasCondition: id => have.get(id), async addCondition(id) { have.set(id, {}); }, async removeCondition(id) { have.delete(id); }, async applyEffect() { await this.dialog?.(); },
       system: { status: {}, computeCriticalAt(loc, o) { this.asked = [loc, { ...o }]; return { modifier: o.modifier ?? 0, table: "crit" + loc }; } } });
   };
   w.fight = (...actors) => { const list = new Map(actors.map((actor, i) => ["c" + i, { actor }])); const c = { combatants: list }; w.combats.push(c); return c; };
@@ -116,6 +130,34 @@ const opposed = value => ({ result: { hitloc: {}, damage: { value } }, attackerT
   a = w.actor(10); a.refuse = true; text = await a.applyDamage(5, ALL); ok([/5/.test(text), w.errors.length], [true, 1], "запись отклонена: ошибка в журнале"); await assert.rejects(a.modifyWounds(1)); n++; a.refuse = false; await a.applyDamage(5, ALL); ok(plain(a), 5, "и следующая запись проходит");
   a = w.actor(20); let nested = 0; a.beforeWrite = async () => { if (!nested++) await a.applyDamage(3, ALL); }; await a.applyDamage(5, ALL); ok([plain(a) <= 15, nested], [true, 2], "урон внутри записи не вешает очередь");
   a = w.actor(10); const back = await a.modifyWounds(-1); ok(back === a, true, "modifyWounds отдаёт актёра"); ok(w.errors.length, 1, "лишних ошибок нет");
+
+  // Zzap: [слои брони, свойства, бросок, снято из 20, число в подсказке]
+  const metal = (value, more) => ({ value, metal: true, source: { name: "броня" }, ...more }), soft = (value, more) => ({ ...metal(value, more), metal: false });
+  const zap = async (layers, { qualities = { zzap: {} }, roll = 11, critical = false, patch = true, damage = 20, basic = false } = {}) => {
+    const v = world({ patch }), t = v.actor(50), test = opposed(damage); Object.assign(test.attackerTest.result, { roll, critical }); let line, seen = 0;
+    t.status.armour.body.layers = layers; t.scripts.computeTakeDamageModifiers = args => { seen++; line = args.modifiers.ap.details.filter(d => /Zzap/.test(d)).map(d => Number(d.split(" ")[1])); };
+    await t.applyDamage(basic ? damage : null, { damageType: 0, weaponProperties: { qualities }, ...(basic ? {} : { opposedTest: test }) }); await wait(10);
+    ok(seen, 1, "скрипты вызваны один раз"); return [50 - plain(t), ...line];
+  };
+  ok(await zap([metal(2), metal(2)], { patch: false }), [19, 3], "без заплатки: только последний слой");
+  ok(await zap([metal(2), metal(2)]), [20, 5], "два слоя металла");
+  ok(await zap([metal(2), metal(1), metal(3)]), [20, 7], "три слоя");
+  ok(await zap([metal(2), soft(1)], { patch: false }), [18, 1], "без заплатки: кожа последней отменяет металл");
+  ok(await zap([metal(2), soft(3)]), [18, 3], "металл под кожей: от кожи снят 1");
+  ok(await zap([soft(3), metal(2)]), [18, 3], "металл поверх кожи: как было");
+  ok(await zap([metal(4)]), [20, 5], "один слой: как было");
+  ok(await zap([soft(2), soft(2)]), [17, 1], "без металла: как было");
+  ok(await zap([]), [20, 1], "без брони");
+  ok(await zap([metal(2), metal(2)], { basic: true }), [20, 5], "урон без встречной проверки");
+  ok(await zap([metal(2), metal(2)], { qualities: {} }), [16], "обычное оружие броню не игнорирует");
+  ok(await zap([metal(2, { partial: true }), metal(1), soft(3)], { roll: 12 }), [18, 2], "неполная броня второй раз не вычтена: чётный бросок");
+  ok(await zap([metal(2, { partial: true }), soft(3)], { roll: 11 }), [18, 3], "неполная броня: нечётный бросок");
+  ok(await zap([metal(2, { partial: true }), soft(3)], { critical: true }), [18, 1], "неполная броня: критический удар");
+  ok(await zap([metal(2, { weakpoints: true }), soft(3)], { qualities: { zzap: {}, impale: {} }, critical: true }), [18, 1], "слабые места: вычтены отдельно");
+  ok(await zap([metal(2, { weakpoints: true }), soft(3)], { critical: true }), [18, 3], "слабые места без пронзающего");
+  ok(await zap([metal(2, { weakpoints: true }), soft(3)], { qualities: { zzap: {}, impale: {} } }), [18, 3], "слабые места без критического");
+  { const v = world(), t = v.actor(9), ap = { ignored: 5, details: ["BREAKDOWN.Zzap 5"] }; t.runScripts("computeTakeDamageModifiers", { weaponProperties: { qualities: { zzap: {} } }, AP: { layers: [metal(2), metal(2)] }, modifiers: { ap } }); ok(ap, { ignored: 5, details: ["BREAKDOWN.Zzap 5"] }, "исправленную систему не трогаем");
+    t.runScripts("takeDamage", { weaponProperties: { qualities: { zzap: {} } }, AP: { layers: [metal(2), metal(2)] }, modifiers: { ap: ap.details = ["BREAKDOWN.Zzap 3"] } }); t.runScripts("startTurn"); t.runScripts("computeTakeDamageModifiers", {}); t.runScripts("computeTakeDamageModifiers", { weaponProperties: { qualities: { zzap: {} } } }); n++; }
 
   // Кровотечение
   w = world({ patch: false }); a = w.actor(1); w.fight(a); w.bleeding(a, 1); await w.message().click(); await wait(20); ok([plain(a), !!a.have.get("unconscious")], [0, false], "без заплатки сознание не теряет");

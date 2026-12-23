@@ -1,5 +1,5 @@
 /**
- * Потерянный урон и кнопки состояний (wfrp4e 10.2.1).
+ * Потерянный урон, свойство «Zzap» и кнопки состояний (wfrp4e 10.2.1).
  *
  * applyDamage читает здоровье в начале расчёта, а в конце записывает готовый итог и не ждёт
  * записи. Всё, что изменило здоровье за это время, затиралось: второй урон подряд, удар или
@@ -10,6 +10,10 @@
  * здоровья, которое есть сейчас, пишем по очереди и отдаём результат после записи. Запись
  * узнаём по значению: здоровье на входе минус урон из хука wfrp4e:applyDamage. Лечение и
  * прочие modifyWounds идут через ту же очередь.
+ *
+ * «Zzap» снимает 1 КБ и весь металл, но система обнуляла счёт на каждом слое брони, и от
+ * металла учитывался только последний. Добавляем пропущенные слои перед скриптами
+ * computeTakeDamageModifiers: броня уже разобрана, а урон ещё не посчитан.
  *
  * Кнопка состояния искала бойца только в текущем бою и после его конца падала с ошибкой.
  * Ищем во всех боях, а в сообщении храним актёра на случай, если боя уже нет.
@@ -96,6 +100,32 @@ function criticalLink(actor, { args, excess }) {
   return `<a data-action="clickTable" class="action-link critical-roll" data-modifier="${modifier}" data-table="${table}"><i class="fas fa-list"></i> ${game.i18n.localize("Critical")} ${modifier < 0 ? "" : "+"}${modifier}</a>`;
 }
 
+/* ---------- «Zzap» ---------- */
+
+function countZzapLayers({ weaponProperties, opposedTest, AP, modifiers }) {
+  const qualities = weaponProperties?.qualities;
+  if (!qualities?.zzap || !AP?.layers) return;
+  const { roll, critical } = opposedTest?.attackerTest.result ?? {};
+  // Слабые места и неполную броню система уже сняла отдельной строкой.
+  const counted = layer => (critical && qualities.impale && layer.weakpoints) || ((critical || roll % 2 === 0) && layer.partial);
+  const values = AP.layers.map(layer => (layer.metal && !counted(layer) ? layer.value : 0));
+  const last = values.pop();
+  const missed = values.reduce((sum, value) => sum + value, 0);
+  const line = ignored => game.i18n.format("BREAKDOWN.Zzap", { ignored });
+  const index = modifiers.ap.details.indexOf(line(1 + last));
+  if (!missed || index < 0) return; // нечего добавлять или система уже считает верно
+  modifiers.ap.ignored += missed;
+  modifiers.ap.details[index] = line(1 + last + missed);
+}
+
+function fixZzap(proto) {
+  const { runScripts } = proto;
+  proto.runScripts = function (trigger, args, ...rest) {
+    if (trigger === "computeTakeDamageModifiers") countZzapLayers(args);
+    return runScripts.call(this, trigger, args, ...rest);
+  };
+}
+
 /* ---------- Кнопки состояний ---------- */
 
 const findCombatant = id => game.combats.find(combat => combat.combatants.has(id))?.combatants.get(id);
@@ -128,6 +158,7 @@ Hooks.once("ready", () => {
   const actor = CONFIG.Actor.documentClass.prototype;
   if (actor.applyDamage && actor.modifyWounds) fixDamage(actor);
   else console.warn(MODULE + " | нанесение урона в системе не найдено, потеря урона не исправлена");
+  fixZzap(actor);
   const message = CONFIG.ChatMessage.documentClass;
   if (message._onConditionScript) message._onConditionScript = applyCondition;
   else console.warn(MODULE + " | обработчик кнопок состояний не найден, кнопки после боя не исправлены");

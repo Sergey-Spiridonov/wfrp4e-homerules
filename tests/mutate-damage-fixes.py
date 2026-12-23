@@ -18,6 +18,9 @@ MUT = [
     ("game.combats.find(combat => combat.combatants.has(id))", "[game.combat].find(combat => combat.combatants.has(id))"), ("message.content?.match", "message.content.match"), ("if (actor) message", "message"),
     ("if (running.has(this.id)) return;", ""), ("    running.delete(this.id);\n", ""), (" ?? await fromUuid(this.getFlag(MODULE, ACTOR))", ""), ("actor?.isOwner && ", "actor && "), ("actor?.isOwner", "actor.isOwner"),
     ("if (!effect) return", "if (!effect)"), ("{ suppressMessage: true }", "{}"), ("if (game.user.isGM) await", "await"), ("if (actor.applyDamage && actor.modifyWounds)", "if (true)"), ("if (message._onConditionScript)", "if (true)"),
+    ("qualities?.zzap", "qualities.zzap"), (" || !AP?.layers", ""), ("critical && qualities.impale && layer.weakpoints", "critical && layer.weakpoints"), ("critical && qualities.impale && layer.weakpoints", "qualities.impale && layer.weakpoints"),
+    ("(critical || roll % 2 === 0)", "(roll % 2 === 0)"), ("(critical || roll % 2 === 0)", "critical"), (" && layer.partial)", ")"), ("layer.metal && !counted", "!counted"), (" && !counted(layer)", ""), ("values.pop()", "values.at(-1)"),
+    ("!missed || index < 0", "!missed"), ("modifiers.ap.ignored += missed;", ""), ("line(1 + last + missed);", "line(1 + last);"), ("opposedTest?.attackerTest.result ?? {}", "opposedTest.attackerTest.result"), ('if (trigger === "computeTakeDamageModifiers") count', "count"), ("  fixZzap(actor);\n", ""),
 ]
 
 def run(item):
