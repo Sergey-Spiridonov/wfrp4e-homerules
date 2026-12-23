@@ -35,6 +35,7 @@ jobs:
           node tests/stand-opposed-fixes.js
           node tests/stand-test-fixes.js
           node tests/stand-combat-fixes.js
+          node tests/stand-damage-fixes.js
 
       - name: module.json выпуска (версия из метки, ссылка на архив этой версии)
         run: |

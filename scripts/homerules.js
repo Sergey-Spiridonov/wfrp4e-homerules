@@ -43,6 +43,7 @@ import "./table-fixes.js";
 import "./opposed-fixes.js";
 import "./test-fixes.js";
 import "./combat-fixes.js";
+import "./damage-fixes.js";
 
 const MODULE = "wfrp4e-homerules";
 const SETTING = "slayerDeflect";
