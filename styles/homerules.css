@@ -494,3 +494,29 @@
     border-color: var(--color-warm-2, #ff6400);
     box-shadow: 0 0 6px var(--color-warm-2, #ff6400);
 }
+
+/* Окно броска: система даёт подписям жёсткую высоту в одну строку, и длинные русские
+   («Мод. при успехе», «Атака с разгона») вылезали под рамку. Колонка чуть шире, подпись растёт. */
+body:not(.no-theme):not(.theme-light) .warhammer.application.roll-dialog-v2 .dialog-base .dialog-fields {
+    flex: 0 0 11rem;
+}
+
+body:not(.no-theme):not(.theme-light) .warhammer.application.roll-dialog-v2 .dialog-fields .form-group:not(.stacked) > label {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: auto;
+    min-height: 2rem;
+    padding: 0 0.25rem;
+    line-height: 1.15;
+}
+
+body:not(.no-theme):not(.theme-light) .warhammer.application.roll-dialog-v2 .dialog-fields .form-group:not(.stacked) {
+    align-items: stretch;
+}
+
+body:not(.no-theme):not(.theme-light) .warhammer.application.roll-dialog-v2 .dialog-fields .form-group:not(.stacked) > .form-fields > input:not([type=checkbox]):not([type=radio]) {
+    height: auto;
+    min-height: 2rem;
+    line-height: normal;
+}
