@@ -7,12 +7,19 @@ ROOT = Path(__file__).resolve().parent.parent
 SRC = (ROOT / "scripts/combat-fixes.js").read_text(encoding="utf-8")
 MUT = [
     ("!game.user.isGM || ", ""), (" || !Number.isInteger(changes.round)", ""), ("=== -1) next", "=== 1) next"), ("Math.max(passed, combat.round)", "combat.round"),
-    ("else if (!options.direction) next = 0;", ""), ("if (next !== passed) ", ""), ("options.direction === 1 && ", ""), ("update.round <= passedRound(combat)", "update.round < passedRound(combat)"),
+    ("else if (!options.direction) next = 0;", ""), ("if (next !== passed) ", ""), ("options.direction === 1 && update.round <=", "update.round <="), ("update.round <= passedRound(combat)", "update.round < passedRound(combat)"),
     ("update.round <= passedRound(combat)", "false"), ("{ ...update, round: 0 }", "{}"), ("round: 0 }", "}"), ('fn.name === "bound updateCombat"', "true"), ("if (!entry) return console", "if (!entry) console"),
     ("  restoreTurns();\n", ""), (".finally(saveTurns)", ""), ("${game.world.id}", ""), ('typeof CombatHelpers === "undefined" ? undefined : ', ""),
     (".filter(([id]) => game.combats.has(id))", ""), ("if (!live) return;", ""), ("!combat || live[id]", "live[id]"), ("!combat || live[id]", "!combat"),
     ("Math.max(combat.round, passedRound(combat))", "combat.round"), ("Math.max(combat.round, passedRound(combat))", "passedRound(combat)"), ("marks.every(round => round <= reached)", "true"),
     ("...Object.values(tracker.startTurn), ", ""), (", ...Object.values(tracker.endTurn)", ""), ("?? {};\n    if", ";\n    if"),
+    ("if (!options.direction && combat.getFlag(MODULE, SHOWN)?.length)", "if (false)"), ('effect.system?.condition?.trigger', 'effect.system.condition.trigger'), (' || ["blinded", "deafened"].includes(effect.conditionId)', ""),
+    ("queue.splice(index, 1)[0]", "queue[index]"), ("queue.splice(index, 1)[0]", "queue.splice(0)[0]"), ("if (index >= 0) ", ""), ("if (!actor) continue;", ""), ("`${round}:${turn.id}.${effect.id}`", "effect.id"),
+    (" && !shown.has(mark(e))", ""), ("turn.token ?? { name: turn.name }", "turn.token"), ("removeCondition: id => actor.removeCondition(id)", ""), ("await check({ round,", "await check({"), ("await combat.setFlag(MODULE, SHOWN, [...shown]);", ";"),
+    ("fresh.forEach(e => shown.add(mark(e)));", ""), ("shown.size > before.length && ", ""), ("check && options.direction === 1", "options.direction === 1"), ("check && options.direction === 1 && update.round", "check && update.round"),
+    ("options.direction === 1 && update.round && game", "options.direction === 1 && game"), (" && game.users.activeGM?.isSelf", ""), ("activeGM?.isSelf", "activeGM.isSelf"), ("effects.catch(() => {})", "effects"),
+    ("Promise.race([effects.catch(() => {}), new Promise(resolve => setTimeout(resolve, EFFECTS_WAIT))])", "effects.catch(() => {})"), ("queue = queue.then(() => ready)", "queue = queue"), ("showConditions(check, combat, round))", "showConditions(check, combat, 0))"),
+    ("        .catch(e => console.error(MODULE + \" | состояния в конце раунда не обработаны:\", e));", ";"),
     ("getFlag(MODULE, PASSED) ?? 0", "getFlag(MODULE, PASSED)"),
 ]
 

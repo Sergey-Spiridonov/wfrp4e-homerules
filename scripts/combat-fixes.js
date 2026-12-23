@@ -14,10 +14,18 @@
  *
  * Ходы библиотека сверяет верно, но помнит их только до F5. Каждый клиент ведёт полный
  * учёт сам, поэтому копию кладём в localStorage браузера и возвращаем при загрузке.
+ *
+ * Кнопки состояний в конце раунда (кровотечение, огонь, яд) система выводит после всех
+ * эффектов бойцов и одним проходом. Незакрытое окно проверки («Ошеломлён»), ошибка в чужом
+ * эффекте или боец без актёра оставляли без кнопок остальных. Поэтому её обработчик
+ * вызываем сами: не дольше секунды ждём эффекты и берём каждого бойца отдельно. Показанные
+ * состояния записываем в бой: после возврата раунда кнопки получат только новые.
  */
 (() => {
 const MODULE = "wfrp4e-homerules";
 const PASSED = "passedRound";
+const SHOWN = "shownConditions";
+const EFFECTS_WAIT = 1000;
 
 const passedRound = combat => combat.getFlag(MODULE, PASSED) ?? 0;
 
@@ -28,7 +36,45 @@ Hooks.on("preUpdateCombat", (combat, changes, options) => {
   if (options.direction === -1) next = Math.max(passed, combat.round);
   else if (!options.direction) next = 0; // бой начат заново
   if (next !== passed) foundry.utils.setProperty(changes, `flags.${MODULE}.${PASSED}`, next);
+  if (!options.direction && combat.getFlag(MODULE, SHOWN)?.length) foundry.utils.setProperty(changes, `flags.${MODULE}.${SHOWN}`, []);
 });
+
+/* ---------- Состояния в конце раунда ---------- */
+
+const endsWithRound = effect => effect.system?.condition?.trigger === "endRound" || ["blinded", "deafened"].includes(effect.conditionId);
+
+/** Забрать обработчик системы из очереди библиотеки, чтобы вызывать его самим. */
+function takeConditionCheck() {
+  const queue = typeof CombatHelpers === "undefined" ? [] : CombatHelpers.endRound;
+  const index = queue.findIndex(fn => fn.name === "checkEndRoundConditions");
+  if (index >= 0) return queue.splice(index, 1)[0];
+  console.warn(MODULE + " | обработчик состояний системы не найден, кнопки в конце раунда не исправлены");
+}
+
+async function showConditions(check, combat, round) {
+  const before = combat.getFlag(MODULE, SHOWN) ?? [];
+  const shown = new Set(before);
+  for (const turn of [...combat.turns]) {
+    const actor = turn.actor;
+    if (!actor) continue;
+    const mark = effect => `${round}:${turn.id}.${effect.id}`;
+    try {
+      const fresh = actor.effects.contents.filter(e => endsWithRound(e) && !shown.has(mark(e)));
+      if (!fresh.length) continue;
+      const view = {
+        id: turn.id,
+        token: turn.token ?? { name: turn.name },
+        actor: { effects: { contents: fresh }, token: actor.token, prototypeToken: actor.prototypeToken, removeCondition: id => actor.removeCondition(id) }
+      };
+      fresh.forEach(e => shown.add(mark(e)));
+      await check({ round, turns: [view] });
+    }
+    catch (e) {
+      console.error(`${MODULE} | состояния бойца «${turn.name}» не обработаны:`, e);
+    }
+  }
+  if (shown.size > before.length && game.combats.has(combat.id)) await combat.setFlag(MODULE, SHOWN, [...shown]);
+}
 
 /* ---------- Память о ходах ---------- */
 
@@ -69,9 +115,18 @@ Hooks.once("ready", () => {
   if (!entry) return console.warn(MODULE + " | обработчик раундов библиотеки не найден, повтор эффектов не исправлен");
   const original = entry.fn;
   restoreTurns();
+  const check = takeConditionCheck();
+  let queue = Promise.resolve();
   entry.fn = (combat, update, options, ...rest) => {
     const repeat = options.direction === 1 && update.round <= passedRound(combat);
-    return Promise.resolve(original(combat, repeat ? { ...update, round: 0 } : update, options, ...rest)).finally(saveTurns);
+    const effects = Promise.resolve(original(combat, repeat ? { ...update, round: 0 } : update, options, ...rest)).finally(saveTurns);
+    if (check && options.direction === 1 && update.round && game.users.activeGM?.isSelf) {
+      const round = combat.round;
+      const ready = Promise.race([effects.catch(() => {}), new Promise(resolve => setTimeout(resolve, EFFECTS_WAIT))]);
+      queue = queue.then(() => ready).then(() => showConditions(check, combat, round))
+        .catch(e => console.error(MODULE + " | состояния в конце раунда не обработаны:", e));
+    }
+    return effects;
   };
 });
 })();
