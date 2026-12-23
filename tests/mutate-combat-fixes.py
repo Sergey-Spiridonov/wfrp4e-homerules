@@ -17,9 +17,13 @@ MUT = [
     ("queue.splice(index, 1)[0]", "queue[index]"), ("queue.splice(index, 1)[0]", "queue.splice(0)[0]"), ("if (index >= 0) ", ""), ("if (!actor) continue;", ""), ("`${round}:${turn.id}.${effect.id}`", "effect.id"),
     (" && !shown.has(mark(e))", ""), ("turn.token ?? { name: turn.name }", "turn.token"), ("removeCondition: id => actor.removeCondition(id)", ""), ("await check({ round,", "await check({"), ("await combat.setFlag(MODULE, SHOWN, [...shown]);", ";"),
     ("fresh.forEach(e => shown.add(mark(e)));", ""), ("shown.size > before.length && ", ""), ("check && options.direction === 1", "options.direction === 1"), ("check && options.direction === 1 && update.round", "check && update.round"),
-    ("options.direction === 1 && update.round && game", "options.direction === 1 && game"), (" && game.users.activeGM?.isSelf", ""), ("activeGM?.isSelf", "activeGM.isSelf"), ("effects.catch(() => {})", "effects"),
-    ("Promise.race([effects.catch(() => {}), new Promise(resolve => setTimeout(resolve, EFFECTS_WAIT))])", "effects.catch(() => {})"), ("queue = queue.then(() => ready)", "queue = queue"), ("showConditions(check, combat, round))", "showConditions(check, combat, 0))"),
+    ("options.direction === 1 && update.round && game", "options.direction === 1 && game"), (" && game.users.activeGM?.isSelf", ""), ("activeGM?.isSelf", "activeGM.isSelf"), ("atMost(effects.catch(() => {}))", "atMost(effects)"),
+    ("atMost(effects.catch(() => {}))", "effects.catch(() => {})"), ("queue = queue.then(() => ready)", "queue = queue"), ("showConditions(check, combat, round))", "showConditions(check, combat, 0))"),
     ("        .catch(e => console.error(MODULE + \" | состояния в конце раунда не обработаны:\", e));", ";"),
+    ("  limitEffectWaiting();\n  const", "  const"), ('"endTurn", "startTurn", "endRound", "startRound"]', '"startTurn", "endRound", "startRound"]'), ('"endTurn", "startTurn", "endRound", "startRound"]', '"endTurn", "endRound", "startRound"]'),
+    ('"endTurn", "startTurn", "endRound", "startRound"]', '"endTurn", "startTurn", "startRound"]'), ('"endTurn", "startTurn", "endRound", "startRound"]', '"endTurn", "startTurn", "endRound"]'),
+    ("if (!QUEUED.includes(trigger)) return original.call(this, trigger, ...args);", ""), ("Promise.resolve(effect).catch(report)", "Promise.resolve(effect)"), ("Promise.resolve(effect).catch(report)", "effect.catch(report)"),
+    ("atMost(Promise.resolve(effect).catch(report))", "Promise.resolve(effect).catch(report)"), ("Promise.race([promise, limit])", "limit"), ("      report(e);\n      return [];", "      return [];"), ("      report(e);\n      return [];", "      throw e;"),
     ("getFlag(MODULE, PASSED) ?? 0", "getFlag(MODULE, PASSED)"),
 ]
 

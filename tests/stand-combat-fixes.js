@@ -22,8 +22,8 @@ class Stub {
     if (options.direction !== 1) return;
     const t = this.trackers[combat.id] ??= { endTurn: {}, startTurn: {} };
     const last = combat.combatants.get(combat.previous.combatantId), now = combat.combatant;
-    if (last && !(t.endTurn[last.id] >= combat.round)) { last.actor.runScripts("endTurn", {}); t.endTurn[last.id] = combat.round; }
-    if (now && !(t.startTurn[now.id] >= combat.round)) { now.actor.runScripts("startTurn", {}); t.startTurn[now.id] = combat.round; }
+    if (last && !(t.endTurn[last.id] >= combat.round)) { await Promise.all(last.actor.runScripts("endTurn", {})); t.endTurn[last.id] = combat.round; }
+    if (now && !(t.startTurn[now.id] >= combat.round)) { await Promise.all(now.actor.runScripts("startTurn", {})); t.startTurn[now.id] = combat.round; }
     if (update.round) for (const name of ["endRound", "startRound"]) if (!t[name] < combat.round) {
       for (const c of combat.combatants) await Promise.all(c.actor?.runScripts(name, {}) || []); t[name] = combat.round;
       if (name === "endRound") this.endRound.forEach(fn => fn(combat, update, options));
@@ -35,15 +35,17 @@ function world({ gm = true, library = true, size = 2, patch = true } = {}) {
   const w = { log: [], warns: [], errors: [], sent: [], other: 0, store: {}, buttons: [] };
   let user = { isGM: gm, isUniqueGM: gm };
   const flags = {};
-  const fighters = Array.from({ length: size }, (_, i) => ({ id: "c" + i, name: "Б" + i, token: { name: "Б" + i }, actor: { effects: { contents: [] }, removed: [], async removeCondition(id) { this.removed.push(id); }, runScripts: (name, args) => { w.log.push([name, i, w.combat.round]); if (args.update) w.seen = args.update.round; return []; } } }));
+  class Actor {}
+  const fighters = Array.from({ length: size }, (_, i) => ({ id: "c" + i, name: "Б" + i, token: { name: "Б" + i }, actor: Object.assign(new Actor(), { name: "Б" + i, effects: { contents: [] }, removed: [], async removeCondition(id) { this.removed.push(id); }, run: (name, args) => { w.log.push([name, i, w.combat.round]); if (args.update) w.seen = args.update.round; return []; } }) }));
   const combatants = Object.assign(fighters, { get: id => fighters.find(f => f.id === id) });
   w.combat = { id: "b", round: 0, turn: null, combatants, turns: combatants, async setFlag(m, k, v) { w.writes = (w.writes || 0) + 1; flags[k] = v; }, previous: {}, getFlag: (m, k) => flags[k], get combatant() { return combatants[this.turn]; } };
   w.client = () => {
     const events = {};
+    Actor.prototype.runScripts = function (name, args) { return this.run(name, args); };
     const Hooks = w.Hooks = { events, on(k, fn) { (events[k] ||= []).push({ fn }); }, once(k, fn) { this.on(k, fn); }, callAll() {} };
     const ctx = vm.createContext({ Hooks, console: { warn: t => w.warns.push(t), error: (...a) => w.errors.push(a) }, localStorage: { getItem: k => w.store[k] ?? null, setItem(k, v) { if (w.full) throw new Error("нет места"); w.store[k] = v; } }, hasProperty$2: (o, k) => k in o,
       foundry: { utils: { deepClone: structuredClone, setProperty: (o, p, v) => { const k = p.split("."), last = k.pop(); k.reduce((x, y) => x[y] ??= {}, o)[last] = v; } } },
-      setTimeout: (f, ms) => setTimeout(f, ms / 100), Number: Object.assign(Number, { isNumeric: v => v !== null && v !== undefined && !isNaN(v) }),
+      setTimeout: (f, ms) => setTimeout(f, ms / 100), clearTimeout, CONFIG: { Actor: { documentClass: Actor } }, Number: Object.assign(Number, { isNumeric: v => v !== null && v !== undefined && !isNaN(v) }),
       ChatMessage: { async create(d) { const id = (d.content.match(/data-cond-id="(\w+)"/) || [])[1]; if (id) w.buttons.push(`${d.speaker.alias}:${id}`); } },
       game: { users: { get activeGM() { return w.noGM ? null : { isSelf: user.isGM }; } }, i18n: { localize: t => t, format: t => t }, wfrp4e: { config: { conditions: {} } }, get user() { return user; }, system: { id: "wfrp4e" }, world: { id: "мир" }, combats: new Map(w.gone ? [] : [["b", w.combat]]) } });
     let Library = class extends Stub { static trackers = {}; };
@@ -147,7 +149,7 @@ function cut(text, head = "class CombatHelpers") { const l = text.split(/\r?\n/)
   const hurt = (x, i, conditionId = "bleeding", extra = {}) => { const e = { id: "e" + effectId++, conditionId, isCondition: true, flags: { wfrp4e: {} }, system: { condition: { value: 1, trigger: ["blinded", "deafened"].includes(conditionId) ? undefined : "endRound" } }, ...extra }; x.combat.combatants[i].actor.effects.contents.push(e); return e; };
   const shown = x => x.buttons.splice(0);
   const long = () => new Promise(r => setTimeout(r, 25));
-  const script = (x, i, trigger, run) => { const actor = x.combat.combatants[i].actor, base = actor.runScripts; actor.runScripts = (name, args) => name === trigger ? [run()] : base(name, args); };
+  const script = (x, i, trigger, run) => { const actor = x.combat.combatants[i].actor, base = actor.run; actor.run = (name, args) => name === trigger ? [run()] : base(name, args); };
   const fight = async (options = {}) => { const x = world({ size: 3, ...options }); hurt(x, 0); hurt(x, 1, "ablaze"); await x.start(); return x; };
 
   w = await fight(); ok(shown(w), [], "начало боя: кнопок нет"); await w.next(); ok(shown(w), ["Б0:bleeding", "Б1:ablaze"], "обычный раунд"); ok(w.otherRound, 1, "прочие обработчики раунда на месте");
@@ -155,11 +157,25 @@ function cut(text, head = "class CombatHelpers") { const l = text.split(/\r?\n/)
   hurt(w, 2); await w.turn(); ok(shown(w), [], "ранен посреди раунда: кнопка только в конце"); await w.next(); ok(shown(w).length, 3, "и в конце она есть");
   w = await fight({ patch: false }); script(w, 2, "endRound", () => new Promise(() => {})); w.next(); await long(); ok(shown(w), [], "без заплатки окно глушит кнопки");
   for (const trigger of ["endTurn", "endRound", "startRound"]) {
-    if (trigger === "startRound" || trigger === "endRound" || process.env.HR_LIB) {
+    {
       w = await fight(); script(w, 0, trigger, () => new Promise(() => {})); w.next(); await wait(); if (trigger !== "startRound") ok(shown(w), [], trigger + ": сначала ждём эффекты"); await long(); ok(shown(w), ["Б0:bleeding", "Б1:ablaze"], trigger + ": окно не закрыто, кнопки есть");
       w = await fight(); script(w, 0, trigger, () => Promise.reject(new Error("сбой"))); await w.next().catch(() => {}); await wait(); ok(shown(w), ["Б0:bleeding", "Б1:ablaze"], trigger + ": сбой чужого эффекта");
     }
   }
+  const ran = (x, name) => x.log.filter(e => e[0] === name && e[2] === x.combat.round).map(e => e[1]);
+  w = await fight({ patch: false }); script(w, 0, "endRound", () => new Promise(() => {})); w.next(); await long(); ok(ran(w, "endRound"), [], "без заплатки окно задерживает эффекты следующих");
+  w = await fight(); let finish, done = false; script(w, 0, "endRound", () => new Promise(r => { finish = r; }).then(() => { done = true; })); w.next(); await wait(); ok(ran(w, "endRound"), [], "сначала ждём эффект");
+  await long(); ok([ran(w, "endRound"), ran(w, "startRound"), done], [[1, 2], [0, 1, 2], false], "окно открыто: у остальных эффекты сработали"); finish(); await wait(); ok(done, true, "сам эффект доработал после окна");
+  await w.next(); ok(w.errors, [], "ошибок нет");
+  for (const trigger of ["endTurn", "startTurn", "endRound", "startRound"]) for (const [kind, run] of [["окно", () => new Promise(() => {})], ["сбой", () => Promise.reject(new Error("сбой"))], ["сбой сразу", () => { throw new Error("сбой"); }]]) {
+    w = await fight(); script(w, 0, trigger, run); w.next(); await long(); const label = `${trigger}, ${kind}: `;
+    ok([ran(w, "endRound").slice(-2), ran(w, "startRound").slice(-2)], [[1, 2], [1, 2]], label + "эффекты следующих бойцов"); ok(w.errors.length, kind === "окно" ? 0 : 1, label + "запись об ошибке");
+  }
+  w = await fight({ size: 8 }); let opened = 0, atButton; for (let i = 0; i < 8; i++) script(w, i, "endRound", () => { opened++; return new Promise(() => {}); });
+  const push = w.buttons.push; w.buttons.push = function (...a) { atButton ??= opened; return push.apply(this, a); }; await w.next(); ok([atButton < 8, opened], [true, 8], "много окон: кнопки не ждут всю очередь");
+  w = await fight(); script(w, 2, "updateCombat", () => { throw new Error("сбой"); }); await w.next().catch(() => {}); await long(); ok(shown(w), ["Б0:bleeding", "Б1:ablaze"], "сбой в самой библиотеке: кнопки есть");
+  w = await fight(); const pending = new Promise(() => {}); script(w, 0, "manual", () => pending); ok(w.combat.combatants[0].actor.runScripts("manual", {})[0] === pending, true, "прочие эффекты не тронуты");
+  w = await fight(); script(w, 0, "endRound", () => 5); await w.next(); ok([ran(w, "endRound"), w.errors], [[1, 2], []], "эффект без ожидания");
   w = await fight(); hurt(w, 2); let cured = false; script(w, 2, "endRound", async () => { await wait(); if (!cured) w.combat.combatants[2].actor.effects.contents.pop(); cured = true; }); await w.next(); await long(); ok(shown(w), ["Б0:bleeding", "Б1:ablaze"], "эффект успел снять состояние: кнопки нет");
   w = await fight(); hurt(w, 2); w.combat.combatants[0].actor.effects = null; w.combat.combatants[1].token = null; await w.next(); await wait(); ok([shown(w), w.errors.length], [["Б1:ablaze", "Б2:bleeding"], 1], "сломанный боец не мешает, без жетона кнопка есть");
   w = await fight(); w.combat.combatants[2].actor.effects.contents.push({ id: "x", system: {} }); await w.next(); ok([shown(w), w.errors], [["Б0:bleeding", "Б1:ablaze"], []], "посторонний эффект без состояния");

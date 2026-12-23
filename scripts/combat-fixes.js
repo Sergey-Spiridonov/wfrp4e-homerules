@@ -20,6 +20,11 @@
  * эффекте или боец без актёра оставляли без кнопок остальных. Поэтому её обработчик
  * вызываем сами: не дольше секунды ждём эффекты и берём каждого бойца отдельно. Показанные
  * состояния записываем в бой: после возврата раунда кнопки получат только новые.
+ *
+ * Сами эффекты хода и раунда библиотека запускает по очереди и ждёт каждый до конца, так
+ * что незакрытое окно у одного бойца задерживало регенерацию у следующих, а ошибка обрывала
+ * очередь. Ждём каждый эффект не дольше секунды; сам он не отменяется и закончит, когда
+ * окно подтвердят.
  */
 (() => {
 const MODULE = "wfrp4e-homerules";
@@ -38,6 +43,32 @@ Hooks.on("preUpdateCombat", (combat, changes, options) => {
   if (next !== passed) foundry.utils.setProperty(changes, `flags.${MODULE}.${PASSED}`, next);
   if (!options.direction && combat.getFlag(MODULE, SHOWN)?.length) foundry.utils.setProperty(changes, `flags.${MODULE}.${SHOWN}`, []);
 });
+
+/* ---------- Очередь эффектов ---------- */
+
+const QUEUED = ["endTurn", "startTurn", "endRound", "startRound"];
+
+const atMost = promise => {
+  let timer;
+  const limit = new Promise(resolve => { timer = setTimeout(resolve, EFFECTS_WAIT); });
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
+};
+
+function limitEffectWaiting() {
+  const proto = CONFIG.Actor.documentClass.prototype;
+  const original = proto.runScripts;
+  proto.runScripts = function (trigger, ...args) {
+    if (!QUEUED.includes(trigger)) return original.call(this, trigger, ...args);
+    const report = e => console.error(`${MODULE} | эффект «${trigger}» у «${this.name}» завершился ошибкой:`, e);
+    try {
+      return original.call(this, trigger, ...args).map(effect => atMost(Promise.resolve(effect).catch(report)));
+    }
+    catch (e) {
+      report(e);
+      return [];
+    }
+  };
+}
 
 /* ---------- Состояния в конце раунда ---------- */
 
@@ -115,6 +146,7 @@ Hooks.once("ready", () => {
   if (!entry) return console.warn(MODULE + " | обработчик раундов библиотеки не найден, повтор эффектов не исправлен");
   const original = entry.fn;
   restoreTurns();
+  limitEffectWaiting();
   const check = takeConditionCheck();
   let queue = Promise.resolve();
   entry.fn = (combat, update, options, ...rest) => {
@@ -122,7 +154,7 @@ Hooks.once("ready", () => {
     const effects = Promise.resolve(original(combat, repeat ? { ...update, round: 0 } : update, options, ...rest)).finally(saveTurns);
     if (check && options.direction === 1 && update.round && game.users.activeGM?.isSelf) {
       const round = combat.round;
-      const ready = Promise.race([effects.catch(() => {}), new Promise(resolve => setTimeout(resolve, EFFECTS_WAIT))]);
+      const ready = atMost(effects.catch(() => {}));
       queue = queue.then(() => ready).then(() => showConditions(check, combat, round))
         .catch(e => console.error(MODULE + " | состояния в конце раунда не обработаны:", e));
     }
