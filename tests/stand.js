@@ -371,7 +371,7 @@ test("настоящий набор Тэлиры: школа то строкой
 console.log(`\nпрошло ${passed} сценариев`);
 
 // Соседние секции модуля живы и настройки не перепутаны
-assert.deepStrictEqual(Object.keys(settingsDefs).sort(), ["armourTraitSheet", "critTraitDeflect", "guardChatMenu", "hackArmourTrait", "libraryLookup", "libraryUrl", "mountedVsMounted", "partyOverview", "sheetSearch", "slayerDeflect", "spellsByLore", "spellsByLoreCollapsed", "spellsByLoreOrder", "spellsByLoreOrderBase", "spellsByLoreSearchText", "sprintButton", "volansPalm"]);
+assert.deepStrictEqual(Object.keys(settingsDefs).sort(), ["armourTraitSheet", "critShieldDeflect", "critTraitDeflect", "guardChatMenu", "hackArmourTrait", "libraryLookup", "libraryUrl", "mountedVsMounted", "partyOverview", "sheetSearch", "slayerDeflect", "spellsByLore", "spellsByLoreCollapsed", "spellsByLoreOrder", "spellsByLoreOrderBase", "spellsByLoreSearchText", "sprintButton", "volansPalm"]);
 assert.strictEqual(settingsDefs.slayerDeflect.scope, "world");
 assert.strictEqual(settingsDefs.slayerDeflect.default, false, "отвод травмы убийцей чудовищ — домашнее правило, по умолчанию выключено");
 assert.strictEqual(settingsDefs.guardChatMenu.scope, "world");
@@ -1861,7 +1861,7 @@ function hackKit({ physical = false, damage = null, spec = "2", otherTrait = fal
     return { trait, defender, message, root, btn, content };
 }
 const ours = root => root.querySelectorAll("button.homerule-hack-trait");
-function hreset() { lreset(); setFlagCalls.length = 0; ctx.game.messages.contents = []; settingsVals.hackArmourTrait = true; settingsVals.critTraitDeflect = true; settingsVals.armourTraitSheet = true; }
+function hreset() { lreset(); setFlagCalls.length = 0; ctx.game.messages.contents = []; settingsVals.hackArmourTrait = true; settingsVals.critTraitDeflect = true; settingsVals.critShieldDeflect = true; settingsVals.uiaShields = false; settingsVals.armourTraitSheet = true; }
 
 await ftest("Разрубающее: без кнопки системы, без прав, без черты, при выключенном правиле — ничего не меняем", () => {
     hreset();
@@ -2071,6 +2071,105 @@ await ftest("«Отменить» под карточкой отвода: пун
     assert.deepStrictEqual(setFlagCalls.at(-1), ["wfrp4e", "APdamage", { head: 0 }]);
     assert.strictEqual(card.flags["wfrp4e-homerules"].hack.undone, true);
     assert.strictEqual(card.flags["wfrp4e-homerules"].hack.kind, "crit");
+});
+
+// ---------- щит отводит травму ----------
+function shieldKit({ rating = 2, damage = 0, durable = 0, equipped = true, trait = false, defence = "shield", other = false, owner = true } = {}) {
+    const k = critKit({ owner });
+    if (!trait) k.defender.armour.head.layers = [];
+    k.defender.uuid = "Actor.C1"; k.updates = []; k.wounds = [];
+    k.defender.modifyWounds = async n => { k.wounds.push(n); };
+    const shield = k.shield = { id: "S1", type: "weapon", name: "Большой щит", uuid: "Actor.C1.Item.S1", parent: k.defender, isEquipped: equipped,
+        system: { damageToItem: { value: 0, shield: damage }, properties: { qualities: { shield: { value: rating }, ...(durable ? { durable: { value: durable } } : {}) } } },
+        async update(d) { k.updates.push({ ...d }); this.system.damageToItem.shield = d["system.damageToItem.shield"]; } };
+    uuidRegistry[shield.uuid] = shield;
+    const sword = { id: "W1", type: "weapon", name: "Меч", uuid: "Actor.C1.Item.W1", parent: k.defender, isEquipped: true, system: { damageToItem: { value: 0, shield: 0 }, properties: { qualities: {} } } };
+    k.defender.itemTags = { weapon: [sword, shield] };
+    const handler = { target: { actor: k.defender }, unopposed: defence === "none", defenderTest: { shield: { weapon: shield }, item: { item: shield }, sword: { weapon: sword }, dodge: {}, none: {} }[defence] };
+    const foreign = { target: null, defender: { uuid: "Actor.Z" }, unopposed: true };
+    k.message.system.test.opposedMessages = defence === "missing" ? [undefined, { system: {} }] : [...(other ? [undefined, { system: { opposedHandler: foreign } }] : []), { system: { opposedHandler: handler } }];
+    return k;
+}
+const press = async (k, i = 0) => { critLinks(k.root)[i].click(); await flush(); await flush(); };
+const texts = k => critLinks(k.root).map(l => l.textContent);
+
+await ftest("щит: ссылка по надетому целому щиту; снятый, сломанный, чужой и при выключенном правиле — нет", () => {
+    hreset();
+    const show = opts => { const k = shieldKit(opts); renderMsg(k.message, k.root); return texts(k); };
+    assert.deepStrictEqual(show(), ["Отвести травму за счёт щита «Большой щит»"]);
+    assert.deepStrictEqual(show({ damage: 1 }).length, 1);
+    assert.deepStrictEqual(show({ damage: 2 }), []);
+    assert.deepStrictEqual(show({ damage: 2, durable: 1 }).length, 1, "прочный щит ещё держится");
+    assert.deepStrictEqual(show({ damage: 3, durable: 1 }), []);
+    assert.deepStrictEqual(show({ equipped: false }), []);
+    assert.deepStrictEqual(show({ owner: false }), []);
+    assert.deepStrictEqual(show({ trait: true }), ["Отвести травму за счёт черты «Броня (шкура)»", "Отвести травму за счёт щита «Большой щит»"]);
+    settingsVals.critShieldDeflect = false;
+    assert.deepStrictEqual(show({ trait: true }), ["Отвести травму за счёт черты «Броня (шкура)»"]);
+    settingsVals.critShieldDeflect = true; settingsVals.critTraitDeflect = false;
+    assert.deepStrictEqual(show({ trait: true }), ["Отвести травму за счёт щита «Большой щит»"]);
+    settingsVals.critShieldDeflect = false;
+    assert.deepStrictEqual(show({ trait: true }), []);
+});
+
+await ftest("щит: щелчок портит щит на 1, травма зачёркнута, в карточке остаток", async () => {
+    hreset();
+    const k = shieldKit({ other: true }); renderMsg(k.message, k.root); await press(k);
+    assert.deepStrictEqual(k.updates, [{ "system.damageToItem.shield": 1 }]);
+    assert(k.crit.classList.contains("nulled"));
+    assert(created[0].content.includes("<strong>Травма отведена</strong>: щит «Большой щит» у Огр — повреждение +1, осталось класса брони: 1.</p>"), created[0].content);
+    assert.deepStrictEqual({ ...created[0].flags["wfrp4e-homerules"].hack }, { kind: "crit", sourceMessage: "T1", traitUuid: "Actor.C1.Item.S1", loc: "head" });
+    await press(k); assert.strictEqual(k.updates.length, 1, "второй щелчок не портит");
+    const d = shieldKit({ durable: 2 }); renderMsg(d.message, d.root); await press(d);
+    assert(created.at(-1).content.includes("осталось класса брони: 2."), "прочное приняло повреждение на себя");
+    const e = shieldKit({ durable: 1, damage: 2 }); renderMsg(e.message, e.root); await press(e);
+    assert.deepStrictEqual(e.updates, [{ "system.damageToItem.shield": 3 }], "прочный щит доламывается до нуля");
+});
+
+await ftest("щит: не защищал от атаки — отказ; с uiaShields хватает любой встречной проверки", async () => {
+    const attempt = async (defence, uia) => { hreset(); settingsVals.uiaShields = uia; const k = shieldKit({ defence }); renderMsg(k.message, k.root); await press(k); return [k.updates.length, notes.length ? notes.at(-1) : ""]; };
+    for (const uia of [false, true]) {
+        assert.strictEqual((await attempt("shield", uia))[0], 1);
+        assert.strictEqual((await attempt("missing", uia))[0], 1, "встречной проверки в чате нет — решает ведущий");
+        let r = await attempt("none", uia); assert.strictEqual(r[0], 0); assert(r[1].includes("не защищались"), r[1]);
+        r = await attempt("pending", uia); assert.strictEqual(r[0], 0); assert(r[1].includes("Сначала нужен бросок защиты"), r[1]);
+    }
+    assert.strictEqual((await attempt("item", false))[0], 1);
+    let r = await attempt("sword", false); assert.strictEqual(r[0], 0); assert(r[1].includes("защищались не щитом"), r[1]);
+    assert.strictEqual((await attempt("dodge", false))[0], 0);
+    assert.strictEqual((await attempt("sword", true))[0], 1);
+    assert.strictEqual((await attempt("dodge", true))[0], 1);
+    hreset(); const k = shieldKit({ defence: "none", trait: true }); renderMsg(k.message, k.root); await press(k); assert.strictEqual(setFlagCalls.length, 1, "черте встречная проверка не нужна");
+});
+
+await ftest("щит и черта: отводит только одно; сломанный отводом щит остаётся с пометкой", async () => {
+    hreset();
+    const k = shieldKit({ trait: true, damage: 1 }); renderMsg(k.message, k.root); await press(k, 1);
+    ctx.game.messages.contents = [created[0]];
+    await press(k, 0); assert.strictEqual(setFlagCalls.length, 0); assert(notes.at(-1).includes("уже отведена"));
+    const again = el("div"), crit = el("a", ["critical-roll"]); again.append(crit); renderMsg(k.message, again);
+    assert.deepStrictEqual(critLinks(again).map(l => l.textContent), ["Травма отведена щитом «Большой щит»"]);
+    assert(crit.classList.contains("nulled"));
+    k.shield.system.damageToItem.shield = 0;
+    const whole = el("div"); whole.append(el("a", ["critical-roll"])); renderMsg(k.message, whole);
+    assert.strictEqual(critLinks(whole).length, 1, "целый щит пометку не двоит");
+});
+
+await ftest("щит: отмена чинит щит, отведённая травма на лист не кладётся, пометка называет щит", async () => {
+    hreset();
+    const k = shieldKit({ damage: 1 });
+    const card = { id: "C8", isOwner: true, flags: { "wfrp4e-homerules": { hack: { kind: "crit", sourceMessage: "T1", traitUuid: k.shield.uuid, loc: "head", wounds: 2 } } }, async setFlag(s, key, v) { this.flags[s][key] = structuredClone(v); } };
+    ctx.game.messages.contents = [card];
+    const item = { type: "critical", parent: k.defender, flags: { wfrp4e: { sourceMessageId: "T1" } }, getFlag(s, key) { return this.flags?.[s]?.[key]; } };
+    const pre = () => hooks.on.preCreateItem.map(f => f(item, {}, {}, "GM1")).includes(false);
+    const draw = () => { const root = el("div"), content = el("div", ["message-content"]); content.append(el("div", ["post-item"])); root.append(content); renderMsg({ id: "P1", type: "item", flags: {}, system: { itemData: { name: "Рана", type: "critical", system: { wounds: { value: "3" } }, flags: { wfrp4e: { sourceMessageId: "T1" } } } } }, root); return root.querySelectorAll("p.homerule-crit-deflected").map(p => p.textContent); };
+    assert(pre()); assert(notes.at(-1).includes("отведена щитом «Большой щит»"));
+    assert(draw()[0].startsWith("Травма отведена щитом «Большой щит»"));
+    settingsVals.critShieldDeflect = false; assert(!pre()); assert.deepStrictEqual(draw(), []); settingsVals.critShieldDeflect = true;
+    const root = el("div"); root.append(el("div", ["message-content"])); renderMsg(card, root);
+    root.querySelectorAll("a.homerule-hack-undo")[0].click(); await flush(); await flush();
+    assert.deepStrictEqual([k.updates, k.wounds, card.flags["wfrp4e-homerules"].hack.undone], [[{ "system.damageToItem.shield": 0 }], [2], true]);
+    assert(!pre(), "после отмены травму можно класть");
 });
 
 // ---------- урон по графе травмы: травма уже брошена, уже на листе, ещё не брошена ----------

@@ -59,6 +59,7 @@ const LIBRARY_URL_SETTING = "libraryUrl";
 const HACK_SETTING = "hackArmourTrait";
 const TRAIT_SHEET_SETTING = "armourTraitSheet";
 const CRIT_TRAIT_SETTING = "critTraitDeflect";
+const CRIT_SHIELD_SETTING = "critShieldDeflect";
 const SPRINT_SETTING = "sprintButton";
 const PALM_SETTING = "volansPalm";
 const MOUNTED_SETTING = "mountedVsMounted";
@@ -112,6 +113,15 @@ Hooks.once("init", () =>
     game.settings.register(MODULE, CRIT_TRAIT_SETTING, {
         name: "Черта «Броня» отводит травму",
         hint: "Толкование стола: при критическом попадании существо может снизить на 1 класс брони черты «Броня» на зоне и не получить травму — так же, как это делает надетая броня. В карточке атаки появляется ссылка по черте.",
+        scope: "world",
+        config: true,
+        type: Boolean,
+        default: true
+    });
+
+    game.settings.register(MODULE, CRIT_SHIELD_SETTING, {
+        name: "Щит отводит травму",
+        hint: "По официальному разъяснению авторов травму можно отвести щитом: он теряет 1 класса брони. Нужно, чтобы щит защищал от этой атаки. В карточке критического попадания появляется ссылка по щиту. Атаку, игнорирующую класс брони, отвести нельзя — за этим следит ведущий.",
         scope: "world",
         config: true,
         type: Boolean,
@@ -2506,7 +2516,7 @@ function addHackUndo(message, root, card)
     {
         event.preventDefault();
         event.stopPropagation();
-        await stepArmourTraitDamage(trait, card.loc, -1);
+        await stepProtectorDamage(trait, card.loc, -1);
         if (card.kind === "crit" && card.wounds > 0)
         {
             await trait.parent.modifyWounds?.(card.wounds); // пункты, снятые по графе травмы
@@ -2534,7 +2544,82 @@ function addHackUndo(message, root, card)
  * ссылка рядом с травмой, пункт брони черты на зоне, травма зачёркивается.
  * Оговорку «атаку, игнорирующую класс брони, не отвести» система не проверяет —
  * не проверяет и модуль: это решает ведущий.
+ *
+ * Щит — по официальному разъяснению C7 (FAQ, «Critical Wounds, shields and
+ * armour»): отводит травму так же, теряя 1 от достоинства «щит». Прикрывает все
+ * зоны, но лишь если защищал от этой атаки: по Книге правил — когда обороняются
+ * им самим, с настройкой `uiaShields` — при любой встречной проверке.
  */
+const isShield = item => item?.type === "weapon";
+
+const deflectEnabled = item => game.settings.get(MODULE, isShield(item) ? CRIT_SHIELD_SETTING : CRIT_TRAIT_SETTING);
+
+const deflectedBy = item => isShield(item) ? "щитом «" + item.name + "»" : "чертой «Броня»";
+
+/** Класс брони щита с учётом повреждений; «прочное» принимает первые на себя, как в `addShieldItem`. */
+function shieldState(item)
+{
+    const qualities = item.system?.properties?.qualities ?? {};
+    const rating = Number(qualities.shield?.value) || 0;
+    const durable = Number(qualities.durable?.value) || 0;
+    const damage = Number(item.system?.damageToItem?.shield) || 0;
+    return { rating, durable, damage, left: rating - Math.max(0, damage - durable) };
+}
+
+/** Чем существо может отвести травму на зоне: черты «Броня» и надетые щиты. */
+function protectorsAt(target, loc)
+{
+    const shields = (target.itemTags?.weapon ?? []).filter(item => item.isEquipped && shieldState(item).left > 0);
+    return [...armourTraitsAt(target, loc).map(({ trait }) => trait), ...shields].filter(deflectEnabled);
+}
+
+/** Сдвинуть повреждение черты или щита; вид ответа — как у `stepArmourTraitDamage`. */
+async function stepProtectorDamage(item, loc, delta)
+{
+    if (!isShield(item))
+    {
+        return stepArmourTraitDamage(item, loc, delta);
+    }
+    const { rating, durable, damage: before } = shieldState(item);
+    const max = rating + durable;
+    const after = Math.min(max, Math.max(0, before + delta));
+    if (after === before)
+    {
+        return null;
+    }
+    await item.update({ "system.damageToItem.shield": after });
+    return { before, after, max };
+}
+
+/** Почему щит не защищал от этой атаки; пустая строка — защищал либо встречной проверки в чате нет. */
+function shieldRefusal(test, target, shield)
+{
+    for (const message of test.opposedMessages ?? [])
+    {
+        const handler = message?.system?.opposedHandler;
+        const defender = handler?.target?.actor ?? handler?.defender;
+        if (!handler || defender?.uuid !== target.uuid)
+        {
+            continue;
+        }
+        if (handler.unopposed)
+        {
+            return "От этой атаки не защищались: щит травму не отводит.";
+        }
+        const defence = handler.defenderTest;
+        if (!defence)
+        {
+            return "Сначала нужен бросок защиты: щит отводит травму, только если защищал от этой атаки.";
+        }
+        if (!game.settings.get("wfrp4e", "uiaShields") && (defence.weapon ?? defence.item)?.id !== shield.id)
+        {
+            return "От этой атаки защищались не щитом: травму он не отводит.";
+        }
+        return "";
+    }
+    return "";
+}
+
 Hooks.on("renderChatMessageHTML", onRenderCritDeflect);
 Hooks.on("renderChatMessage", onRenderCritDeflect);
 
@@ -2542,7 +2627,7 @@ function onRenderCritDeflect(message, element)
 {
     try
     {
-        if (!game.settings.get(MODULE, CRIT_TRAIT_SETTING))
+        if (!game.settings.get(MODULE, CRIT_TRAIT_SETTING) && !game.settings.get(MODULE, CRIT_SHIELD_SETTING))
         {
             return;
         }
@@ -2556,12 +2641,14 @@ function onRenderCritDeflect(message, element)
         if (posted?.type === "critical")
         {
             const source = posted.flags?.wfrp4e?.sourceMessageId;
-            if (source && hackAppliedFrom(source, "crit").length)
+            const [card] = source ? hackAppliedFrom(source, "crit") : [];
+            const item = card && fromUuidSync(card.traitUuid);
+            if (card && (!item || deflectEnabled(item)))
             {
                 root.querySelector(".post-item")?.classList.add("nulled");
                 const note = document.createElement("p");
                 note.classList.add("homerule-crit-deflected");
-                note.textContent = "Травма отведена чертой «Броня»: на лист не кладётся, урон по её графе засчитан.";
+                note.textContent = "Травма отведена " + deflectedBy(item) + ": на лист не кладётся, урон по её графе засчитан.";
                 (root.querySelector(".message-content") ?? root).append(note);
             }
             return;
@@ -2591,9 +2678,23 @@ function onRenderCritDeflect(message, element)
             {
                 continue;
             }
-            for (const { trait } of armourTraitsAt(target, loc))
+            const cards = applied.filter(card => fromUuidSync(card.traitUuid)?.parent?.uuid === target.uuid);
+            const protectors = protectorsAt(target, loc);
+            for (const card of cards) // щит, сломанный этим отводом, уже не защищает, но пометку оставляем
+            {
+                const spent = fromUuidSync(card.traitUuid);
+                if (isShield(spent) && deflectEnabled(spent) && !protectors.includes(spent))
+                {
+                    protectors.push(spent);
+                }
+            }
+            for (const trait of protectors)
             {
                 const done = applied.some(card => card.traitUuid === trait.uuid);
+                if (cards.length && !done)
+                {
+                    continue; // травма уже отведена другим способом
+                }
                 if (done)
                 {
                     critLink.classList.add("nulled");
@@ -2604,7 +2705,8 @@ function onRenderCritDeflect(message, element)
                 {
                     link.classList.add("nulled");
                 }
-                link.textContent = (done ? "Травма отведена чертой «" : "Отвести травму за счёт черты «") + trait.name + "»"
+                link.textContent = (done ? "Травма отведена " : "Отвести травму за счёт ")
+                    + (isShield(trait) ? (done ? "щитом" : "щита") : (done ? "чертой" : "черты")) + " «" + trait.name + "»"
                     + (targets.length > 1 ? " — " + target.name : "");
                 if (!done)
                 {
@@ -2634,16 +2736,22 @@ async function applyCritTraitDeflect(message, trait, loc, link, critLink)
     {
         return ui.notifications.error("Нет прав на это существо: травму отводит ведущий.");
     }
-    if (link.dataset.spent || hackAppliedFrom(message.id, "crit").some(card => card.traitUuid === trait.uuid))
+    if (link.dataset.spent || critDeflectedFor(message.id, actor))
     {
         return ui.notifications.warn("Эта травма уже отведена.");
     }
+    const shield = isShield(trait);
+    const refusal = shield ? shieldRefusal(message.system.test, actor, trait) : "";
+    if (refusal)
+    {
+        return ui.notifications.warn(refusal);
+    }
     link.dataset.spent = "1";
-    const step = await stepArmourTraitDamage(trait, loc, +1);
+    const step = await stepProtectorDamage(trait, loc, +1);
     if (!step)
     {
         delete link.dataset.spent;
-        return ui.notifications.warn("Черта «" + trait.name + "» на этой зоне уже не защищает.");
+        return ui.notifications.warn(shield ? "Щит «" + trait.name + "» уже не защищает." : "Черта «" + trait.name + "» на этой зоне уже не защищает.");
     }
     link.classList.add("nulled");
     critLink?.classList.add("nulled");
@@ -2662,9 +2770,9 @@ async function applyCritTraitDeflect(message, trait, loc, link, critLink)
     const esc = foundry.utils.escapeHTML;
     const created = await ChatMessage.create({
         speaker: ChatMessage.getSpeaker({ actor }),
-        content: "<p><strong>Травма отведена</strong>: черта «" + esc(trait.name) + "» у " + esc(actor.name)
-            + ", " + esc(locationLabel(loc).toLowerCase()) + " — класс брони −1, осталось "
-            + (step.max - step.after) + ".</p>"
+        content: "<p><strong>Травма отведена</strong>: " + (shield ? "щит" : "черта") + " «" + esc(trait.name) + "» у " + esc(actor.name)
+            + (shield ? ` — повреждение +1, осталось класса брони: ${shieldState(trait).left}` : ", " + esc(locationLabel(loc).toLowerCase()) + " — класс брони −1, осталось "
+            + (step.max - step.after)) + ".</p>"
             + "<p>Урон засчитывается полностью, дополнительные эффекты травмы не наступают.</p>"
             + (injury.line ? "<p>" + injury.line + "</p>" : ""),
         flags: { [MODULE]: { hack: card } }
@@ -2781,16 +2889,18 @@ Hooks.on("preCreateItem", (item, data, options, userId) =>
 {
     try
     {
-        if (!game.settings.get(MODULE, CRIT_TRAIT_SETTING) || item.type !== "critical" || !item.parent)
+        if (item.type !== "critical" || !item.parent)
         {
             return;
         }
         const source = item.getFlag?.("wfrp4e", "sourceMessageId");
-        if (source && critDeflectedFor(source, item.parent))
+        const card = source ? critDeflectedFor(source, item.parent) : null;
+        const protector = card && fromUuidSync(card.traitUuid);
+        if (protector && deflectEnabled(protector))
         {
             if (userId === game.user.id)
             {
-                ui.notifications.warn("Эта травма отведена чертой «Броня» — на лист не кладётся.");
+                ui.notifications.warn("Эта травма отведена " + deflectedBy(protector) + " — на лист не кладётся.");
             }
             return false;
         }

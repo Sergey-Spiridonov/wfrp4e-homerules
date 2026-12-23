@@ -15,8 +15,8 @@ MUTATIONS = [
     ("выпавшие пункты прибавляются", "            await actor.modifyWounds(-wounds);\n            return { wounds, postedMessage: posted,", "            await actor.modifyWounds(wounds);\n            return { wounds, postedMessage: posted,"),
     ("травма из чата — любой атаки", "data.flags?.wfrp4e?.sourceMessageId === messageId)\n        {\n            return recent[i];", "data)\n        {\n            return recent[i];"),
     ("берётся первая травма, а не последняя", "for (let i = recent.length - 1; i >= 0; i--)\n    {\n        const data = recent[i]?.system?.itemData;", "for (let i = 0; i < recent.length; i++)\n    {\n        const data = recent[i]?.system?.itemData;"),
-    ("на лист не пускаем никому", "if (source && critDeflectedFor(source, item.parent))", "if (source && hackAppliedFrom(source, \"crit\").length)"),
-    ("карточка травмы зачёркнута без отвода", "            if (source && hackAppliedFrom(source, \"crit\").length)\n            {\n                root.querySelector(\".post-item\")", "            if (source)\n            {\n                root.querySelector(\".post-item\")"),
+    ("на лист не пускаем никому", "const card = source ? critDeflectedFor(source, item.parent) : null;", "const card = source ? hackAppliedFrom(source, \"crit\")[0] : null;"),
+    ("карточка травмы зачёркнута без отвода", "if (card && (!item || deflectEnabled(item)))", "if (true)"),
     ("«Отменить» не возвращает пункты", "            await trait.parent.modifyWounds?.(card.wounds); // пункты, снятые по графе травмы", "            // пункты не возвращаем"),
     ("не ведущий бросает сам", "    if (!game.user.isGM)\n    {\n        return { line: \"Бросок по таблице травм — за ведущим", "    if (false)\n    {\n        return { line: \"Бросок по таблице травм — за ведущим"),
 ]
