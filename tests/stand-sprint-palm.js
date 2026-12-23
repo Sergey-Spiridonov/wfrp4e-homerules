@@ -83,7 +83,8 @@ const ctx = {
 };
 const modObj = { api: {} };
 vm.createContext(ctx);
-vm.runInContext(fs.readFileSync(SRC, "utf8"), ctx, { filename: "homerules.js" });
+// Импорт соседнего файла vm не понимает; у него свой стенд — stand-sheet-windows.js.
+vm.runInContext(fs.readFileSync(SRC, "utf8").replace(/^import .*$/m, ""), ctx, { filename: "homerules.js" });
 hooks.once.init.forEach(f => f());
 hooks.once.setup.forEach(f => f());
 hooks.once.ready.forEach(f => { try { f(); } catch (e) { /* сокет и прочее — не наше */ } });

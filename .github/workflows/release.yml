@@ -29,6 +29,8 @@ jobs:
         run: |
           node tests/stand.js
           node tests/stand-sprint-palm.js
+          node tests/stand-burning-head.js
+          node tests/stand-sheet-windows.js
 
       - name: module.json выпуска (версия из метки, ссылка на архив этой версии)
         run: |

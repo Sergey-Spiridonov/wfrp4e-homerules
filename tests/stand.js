@@ -105,7 +105,8 @@ const ctx = {
     }
 };
 vm.createContext(ctx);
-vm.runInContext(fs.readFileSync(SRC, "utf8"), ctx, { filename: "homerules.js" });
+// Импорт соседнего файла vm не понимает; у него свой стенд — stand-sheet-windows.js.
+vm.runInContext(fs.readFileSync(SRC, "utf8").replace(/^import .*$/m, ""), ctx, { filename: "homerules.js" });
 hooks.once.init.forEach(f => f());
 const render = (app, element) => hooks.on.renderActorSheetV2.forEach(f => f(app, element));
 
@@ -1835,7 +1836,7 @@ const uuidRegistry = {};
 ctx.fromUuidSync = uuid => uuidRegistry[uuid] ?? null;
 ctx.ChatMessage.getSpeaker = ({ actor } = {}) => ({ alias: actor?.name });
 ctx.game.wfrp4e.config.locations = { head: "Голова", body: "Корпус" };
-ctx.game.messages = { contents: [] };
+ctx.game.messages = { contents: [], values() { return this.contents.values(); } };
 const renderMsg = (message, root) => { hooks.on.renderChatMessageHTML.forEach(f => f(message, root)); hooks.on.renderChatMessage.forEach(f => f(message, root)); };
 
 function hackKit({ physical = false, damage = null, spec = "2", otherTrait = false, onlyOther = false, owner = true } = {}) {
@@ -2317,6 +2318,8 @@ await ftest("лист: выключенная заплатка — строки 
 ctx.foundry.applications.api.ApplicationV2 = class {
     constructor(options = {}) { this.options = { ...this.constructor.DEFAULT_OPTIONS, ...options }; this.rendered = false; this.renders = 0; this.content = el("div"); }
     async render(opts) { this.renders++; const context = await this._prepareContext(opts); const result = await this._renderHTML(context, opts); this._replaceHTML(result, this.content, opts); this.rendered = true; return this; }
+    _onRender() {}
+    async close() { this.rendered = false; return this; }
 };
 ctx.foundry.utils.debounce = fn => fn;
 ctx.game.world = { title: "Приключения в Убершрайке" };
@@ -2557,6 +2560,163 @@ await ftest("всадник против всадника: пеший, стре�
     settingsVals.mountedVsMounted = true;
     assert.strictEqual(settingsDefs.mountedVsMounted.scope, "world");
     assert.strictEqual(settingsDefs.mountedVsMounted.default, true);
+});
+
+// ================= Среднее бросков за 16 часов =================
+const RollCache = vm.runInContext("PartySkillRollCache", ctx);
+ctx.partySkillRollStats = (messages, now) => new RollCache(messages, ["F", "V"], now).stats;
+const rollTimers = new Map(); let rollTimerId = 0;
+ctx.setTimeout = (fn, delay) => { const id = ++rollTimerId; rollTimers.set(id, { fn, delay }); return id; };
+ctx.clearTimeout = id => rollTimers.delete(id);
+const rollNow = 1800000000000;
+const rollWindow = 16 * 60 * 60 * 1000;
+function skillMessage(id, roll, actor = "F", timestamp = rollNow) {
+    return { id, timestamp, speaker: { actor }, system: { testData: {
+        preData: { rollClass: "SkillTest" }, result: { roll }, context: {}
+    } } };
+}
+await ftest("среднее навыков: границы 16 часов, персонажи, d100 и исключение остальных карточек", () => {
+    const messages = [skillMessage("a", 1), skillMessage("b", 100),
+        skillMessage("edge", 50, "F", rollNow - rollWindow),
+        skillMessage("old", 99, "F", rollNow - rollWindow - 1),
+        skillMessage("future", 99, "F", rollNow + 1), skillMessage("other", 40, "V")];
+    for (const value of [null, undefined, "", " ", false, NaN, Infinity, 0, 101, 1.5, "bad"]) {
+        messages.push(skillMessage("invalid" + String(value), value));
+    }
+    for (const type of ["WeaponTest", "CharacteristicTest", "CastTest", "WomCastTest", "TraitTest"]) {
+        const m = skillMessage(type, 99); m.system.testData.preData.rollClass = type; messages.push(m);
+    }
+    messages.push({ timestamp: rollNow, speaker: { actor: "F" }, rolls: [{ total: 99 }] });
+    messages.push(skillMessage("no-time", 99, "F", undefined));
+    messages.at(-1).timestamp = undefined;
+    const stats = ctx.partySkillRollStats(messages, rollNow);
+    assert.deepStrictEqual({ ...stats.get("F") }, { count: 3, sum: 151, mean: 151 / 3 });
+    assert.strictEqual(stats.get("V").mean, 40);
+    assert.strictEqual(ctx.partySkillRollStats(messages, rollNow + rollWindow + 2).size, 0);
+});
+await ftest("среднее навыков: переброс отдельно, повтор карточки один раз, исходный кубик и старый формат", () => {
+    const original = skillMessage("original", 91);
+    original.system.testData.result.rollObject = { total: 19 };
+    const reroll = skillMessage("reroll", "31");
+    reroll.system.testData.context = { reroll: true, previousMessage: "original" };
+    const reversed = skillMessage("reverse", 24);
+    reversed.system.testData.result.originalRoll = 42;
+    const legacy = skillMessage("legacy", 100);
+    legacy.flags = { wfrp4e: { testData: legacy.system.testData } }; delete legacy.system;
+    delete legacy.speaker;
+    legacy.flags.wfrp4e.testData.context.speaker = { actor: "F" };
+    const stats = ctx.partySkillRollStats([original, original, reroll, reversed, legacy], rollNow).get("F");
+    assert.deepStrictEqual({ ...stats }, { count: 4, sum: 192, mean: 48 });
+    assert(ctx.partySkillRollHtml(stats).includes("48,0"));
+    assert(ctx.partySkillRollHtml(stats).includes("Бросков: 4"));
+    assert(ctx.partySkillRollHtml().includes("—"));
+});
+await ftest("среднее навыков: строка персонажа, создание, изменение, удаление карточки и закрытое окно", async () => {
+    preset(); setWorld([foratil, viktor], [{ isGM: false, character: foratil }, { isGM: false, character: viktor }]);
+    await partyApp().close();
+    ctx.game.messages = { contents: [skillMessage("one", 20, "F", Date.now() - 1000)], values() { return this.contents.values(); } };
+    await ctx.openPartyOverview(); const app = partyApp();
+    assert(app.content.children[0].innerHTML.includes("20,0"));
+    assert(app.content.children[0].innerHTML.includes("Среднее d100"));
+    ctx.game.messages.contents.push(skillMessage("two", 40, "F", Date.now() - 1000));
+    hooks.on.createChatMessage.forEach(f => f(ctx.game.messages.contents[1])); await flush();
+    assert(app.content.children[0].innerHTML.includes("30,0"));
+    ctx.game.messages.contents[1].system.testData.result.roll = 60;
+    hooks.on.updateChatMessage.forEach(f => f(ctx.game.messages.contents[1])); await flush();
+    assert(app.content.children[0].innerHTML.includes("40,0"));
+    assert(app.content.children[0].innerHTML.includes("Бросков: 2"));
+    const removed = ctx.game.messages.contents.pop();
+    hooks.on.deleteChatMessage.forEach(f => f(removed)); await flush();
+    assert(app.content.children[0].innerHTML.includes("20,0"));
+    await app.close(); const renders = app.renders;
+    hooks.on.createChatMessage.forEach(f => f(removed));
+    assert.strictEqual(app.renders, renders);
+    delete ctx.game.messages;
+});
+await ftest("среднее навыков: таймер ближайшего истечения, сон вкладки и освобождение при закрытии", async () => {
+    const savedDate = ctx.Date; let now = rollNow;
+    ctx.Date = { now: () => now };
+    try {
+        const app = partyApp(); app.rendered = true;
+        app.rollCache = new RollCache([skillMessage("old", 20, "F", now - rollWindow + 5000), skillMessage("new", 40)], ["F"], now);
+        app._onRender({}, {}); app._onRender({}, {});
+        assert.strictEqual(rollTimers.size, 1, "перерисовка не умножает таймеры");
+        let timer = rollTimers.get(app.rollRefreshTimer);
+        assert.strictEqual(timer.delay, 5001);
+        // Вкладка проснулась гораздо позже обоих сроков: исключить оба броска разом.
+        now += rollWindow + 1;
+        const renders = app.renders;
+        rollTimers.delete(app.rollRefreshTimer); timer.fn(); await Promise.resolve(); await Promise.resolve();
+        assert.strictEqual(app.renders, renders + 1);
+        assert.strictEqual(app.rollCache.entries.size, 0);
+        assert.strictEqual(rollTimers.size, 0, "пустая выборка не требует таймера");
+        app.rollCache.update(skillMessage("last", 60, "F", now), now);
+        app._onRender({}, {});
+        assert.strictEqual(rollTimers.size, 1);
+        await app.close();
+        assert.strictEqual(rollTimers.size, 0);
+        assert.strictEqual(app.rollRefreshTimer, null);
+        assert.strictEqual(app.rollCache, null);
+    } finally { if (savedDate) ctx.Date = savedDate; else delete ctx.Date; }
+});
+await ftest("среднее навыков: замена результата, перенос между персонажами, смена типа и срока", () => {
+    const cache = new RollCache([skillMessage("one", 20), skillMessage("two", 40)], ["F", "V"], rollNow);
+    assert.strictEqual(cache.update(skillMessage("one", 20), rollNow), false);
+    cache.update(skillMessage("one", 80, "V"), rollNow);
+    assert.strictEqual(cache.stats.get("F").mean, 40);
+    assert.strictEqual(cache.stats.get("V").mean, 80);
+    cache.update(skillMessage("one", 80, "V", rollNow - rollWindow + 1), rollNow);
+    assert.strictEqual(cache.nextExpiry, rollNow + 2);
+    assert.strictEqual(cache.expire(rollNow + 1), false);
+    assert.strictEqual(cache.expire(rollNow + 2), true);
+    assert.strictEqual(cache.stats.has("V"), false);
+    assert.strictEqual(cache.nextExpiry, rollNow + rollWindow + 1);
+    const changed = skillMessage("two", 40); changed.system.testData.preData.rollClass = "CastTest";
+    assert.strictEqual(cache.update(changed, rollNow), true);
+    assert.strictEqual(cache.stats.size, 0);
+    assert.strictEqual(cache.nextExpiry, Infinity);
+    assert.strictEqual(cache.remove("two"), false);
+});
+await ftest("среднее навыков: 100 000 сообщений читаются один раз; обновления обходятся без истории", async () => {
+    preset(); setWorld([foratil], [{ isGM: false, character: foratil }]);
+    let reads = 0;
+    ctx.game.messages = { *values() {
+        for (let i = 0; i < 100000; i++) { reads++; yield { id: "old" + i, timestamp: Date.now() - rollWindow - 10000 }; }
+        reads++; yield skillMessage("recent", 20, "F", Date.now() - 1000);
+    } };
+    await ctx.openPartyOverview(); const app = partyApp();
+    assert.strictEqual(reads, 100001);
+    assert.strictEqual(app.rollCache.entries.size, 1);
+    for (let i = 0; i < 100; i++) {
+        await app._prepareContext();
+        const m = skillMessage("new" + i, 40, "F", Date.now());
+        hooks.on.createChatMessage.forEach(f => f(m)); await Promise.resolve(); await Promise.resolve();
+    }
+    assert.strictEqual(reads, 100001, "ни одна перерисовка или новый бросок не перечитывает чат");
+    assert.strictEqual(app.rollCache.stats.get("F").count, 101);
+    const renders = app.renders;
+    for (let i = 0; i < 100; i++) {
+        hooks.on.createChatMessage.forEach(f => f({ id: "chat" + i, timestamp: Date.now() }));
+        hooks.on.createChatMessage.forEach(f => f(skillMessage("stranger" + i, 10, "NPC", Date.now())));
+    }
+    hooks.on.updateChatMessage.forEach(f => f(skillMessage("recent", 20, "F", app.rollCache.entries.get("recent").timestamp)));
+    assert.strictEqual(app.renders, renders, "переписка, чужие броски и прежнее число не перерисовывают окно");
+    setWorld([viktor], [{ isGM: false, character: viktor }]);
+    await app._prepareContext();
+    assert.strictEqual(reads, 200002, "новый состав партии читается один раз");
+    assert.strictEqual(app.rollCache.entries.size, 0);
+    await app.close();
+    const count = reads;
+    hooks.on.createChatMessage.forEach(f => f(skillMessage("closed", 50, "V", Date.now())));
+    assert.strictEqual(reads, count);
+    assert.strictEqual(app.rollCache, null);
+    ctx.game.user.isGM = false;
+    await ctx.openPartyOverview();
+    assert.strictEqual(reads, count, "игрокам расчёт недоступен");
+    ctx.game.user.isGM = true;
+    await ctx.openPartyOverview();
+    assert.strictEqual(reads, 300003, "повторное открытие читает актуальную историю");
+    await app.close(); delete ctx.game.messages;
 });
 
 console.log(`прошло ${fpassed} сценариев папок, поиска, справки, черты «Броня» и сводки по партии`);

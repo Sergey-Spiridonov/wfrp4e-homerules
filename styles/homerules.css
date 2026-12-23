@@ -366,7 +366,7 @@
 
 .homerule-party .homerule-party-row {
     display: grid;
-    grid-template-columns: minmax(0, 1.6fr) 1.2fr 0.9fr 0.9fr 1fr 2.2rem minmax(0, 1.6fr) 3rem;
+    grid-template-columns: minmax(0, 1.6fr) 1.2fr 0.9fr 0.9fr 1fr 2.2rem 5.5rem minmax(0, 1.6fr) 3rem;
     align-items: center;
     gap: 0.5rem;
     padding: 0.35rem 0.2rem;
@@ -477,6 +477,13 @@
     padding: 0.2rem 0.4rem;
     border-top: 1px solid var(--color-faded, #0003);
     font-size: var(--font-size-12, 12px);
+}
+
+.homerule-party .homerule-party-roll {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    font-variant-numeric: tabular-nums;
 }
 
 .chat-message .homerule-sprint-note i {

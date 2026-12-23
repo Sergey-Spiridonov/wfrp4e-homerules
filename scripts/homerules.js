@@ -37,6 +37,9 @@
  * по размерам скакунов, а не всадника-цели (в конце файла).
  */
 
+// Импортом, а не строкой в module.json: список файлов манифеста сервер перечитывает только при перезапуске.
+import "./sheet-windows.js";
+
 const MODULE = "wfrp4e-homerules";
 const SETTING = "slayerDeflect";
 const GUARD_SETTING = "guardChatMenu";
@@ -2920,6 +2923,7 @@ function makeTraitArmourRow(trait, loc, editable)
  * `isCondition`, уровень — `conditionValue` (`effect-wfrp4e.js`).
  */
 const PARTY_SETTING = "partyOverview";
+const PARTY_ROLL_WINDOW = 16 * 60 * 60 * 1000;
 const PARTY_DANGER = new Set(["ablaze", "bleeding", "poisoned", "unconscious", "defeated"]);
 
 let partyApp = null;
@@ -2943,6 +2947,105 @@ function partyNumber(value)
 {
     const n = Number(value);
     return Number.isFinite(n) ? n : 0;
+}
+
+/** Только числа и идентификаторы; документы чата и тексты не сохраняются. */
+function partySkillRollEntry(message, now)
+{
+    const timestamp = Number(message.timestamp);
+    if (!Number.isFinite(timestamp) || timestamp < now - PARTY_ROLL_WINDOW || timestamp > now) return null;
+    const data = message.system?.testData ?? message.flags?.wfrp4e?.testData;
+    if (data?.preData?.rollClass !== "SkillTest") return null;
+    const actorId = message.speaker?.actor ?? data.context?.speaker?.actor;
+    // При обращении цифр считаем исходное значение кубика, а не изменённый итог.
+    const raw = data.result?.rollObject?.total ?? data.result?.originalRoll ?? data.result?.roll;
+    const roll = typeof raw === "number" || (typeof raw === "string" && raw.trim()) ? Number(raw) : NaN;
+    return actorId && Number.isInteger(roll) && roll >= 1 && roll <= 100 ? { actorId, timestamp, roll } : null;
+}
+
+class PartySkillRollCache
+{
+    constructor(messages, actorIds, now = Date.now())
+    {
+        this.actorIds = new Set(actorIds);
+        this.entries = new Map();
+        this.stats = new Map();
+        this.expiresAt = Infinity;
+        this.expiryDirty = false;
+        for (const message of messages) this.update(message, now);
+    }
+
+    matchesMembers(ids)
+    {
+        return ids.length === this.actorIds.size && ids.every(id => this.actorIds.has(id));
+    }
+
+    remove(id)
+    {
+        const old = this.entries.get(id);
+        if (!old) return false;
+        this.entries.delete(id);
+        const entry = this.stats.get(old.actorId);
+        entry.sum -= old.roll;
+        entry.count--;
+        if (entry.count) entry.mean = entry.sum / entry.count;
+        else this.stats.delete(old.actorId);
+        if (old.timestamp + PARTY_ROLL_WINDOW + 1 === this.expiresAt) this.expiryDirty = true;
+        return true;
+    }
+
+    update(message, now = Date.now())
+    {
+        if (!message?.id) return false;
+        const next = partySkillRollEntry(message, now);
+        const old = this.entries.get(message.id);
+        if (next && this.actorIds.has(next.actorId))
+        {
+            // Изменение HTML, УУ или других полей карточки не требует пересчёта.
+            if (old && old.actorId === next.actorId && old.timestamp === next.timestamp && old.roll === next.roll) return false;
+            this.remove(message.id);
+            this.entries.set(message.id, next);
+            const entry = this.stats.get(next.actorId) ?? { sum: 0, count: 0, mean: null };
+            entry.sum += next.roll;
+            entry.count++;
+            entry.mean = entry.sum / entry.count;
+            this.stats.set(next.actorId, entry);
+            this.expiresAt = Math.min(this.expiresAt, next.timestamp + PARTY_ROLL_WINDOW + 1);
+            return true;
+        }
+        return this.remove(message.id);
+    }
+
+    get nextExpiry()
+    {
+        if (this.expiryDirty)
+        {
+            this.expiresAt = Infinity;
+            for (const entry of this.entries.values())
+                this.expiresAt = Math.min(this.expiresAt, entry.timestamp + PARTY_ROLL_WINDOW + 1);
+            this.expiryDirty = false;
+        }
+        return this.expiresAt;
+    }
+
+    expire(now = Date.now())
+    {
+        if (now < this.nextExpiry) return false;
+        let changed = false;
+        // Обходим лишь недавние броски партии, когда один из них действительно устарел.
+        for (const [id, entry] of this.entries)
+            if (entry.timestamp < now - PARTY_ROLL_WINDOW) changed = this.remove(id) || changed;
+        return changed;
+    }
+}
+
+function partySkillRollHtml(stats)
+{
+    const title = "Среднее арифметическое d100 проверок навыков за последние 16 часов; перебросы отдельно";
+    return '<div class="homerule-party-roll" title="' + title + '">'
+        + (stats?.count
+            ? '<strong>' + stats.mean.toFixed(1).replace(".", ",") + '</strong><span class="homerule-party-muted">Бросков: ' + stats.count + '</span>'
+            : '<span class="homerule-party-muted">—</span>') + '</div>';
 }
 
 /** Данные строки: то, что показываем, без разметки. */
@@ -2993,7 +3096,7 @@ function partyHtml(rows, sortByWounds)
         + '<span class="homerule-party-num">' + value + " / " + max + "</span>";
     const head = '<div class="homerule-party-row homerule-party-head">'
         + "<span>Персонаж</span><span>Здоровье</span><span>Удача</span><span>Решимость</span><span>Порча</span>"
-        + '<span title="Преимущество">Пр.</span><span>Состояния</span><span></span></div>';
+        + '<span title="Преимущество">Пр.</span><span>Среднее d100<br>за 16 ч</span><span>Состояния</span><span></span></div>';
     if (!sorted.length)
     {
         return head + '<p class="homerule-party-empty">Игрокам не назначены персонажи — назначь их в настройках пользователей.</p>';
@@ -3006,6 +3109,7 @@ function partyHtml(rows, sortByWounds)
         + '<div title="Решимость / упорство">' + pips(row.resolve) + "</div>"
         + "<div>" + bar(row.corruption.value, row.corruption.max, "corruption") + "</div>"
         + '<div class="homerule-party-adv">' + (row.advantage || '<span class="homerule-party-muted">—</span>') + "</div>"
+        + partySkillRollHtml(row.skillRolls)
         + '<div class="homerule-party-conditions">' + (row.conditions.length
             ? row.conditions.map(c => '<span class="homerule-party-chip' + (c.danger ? " danger" : "") + '">'
                 + esc(c.name) + (c.value !== null && c.value > 1 ? " " + c.value : "") + "</span>").join("")
@@ -3030,7 +3134,7 @@ function partyOverviewClass()
             id: "homerule-party-overview",
             classes: ["homerule-party"],
             window: { title: "Партия", icon: "fas fa-users", resizable: true },
-            position: { width: 720, height: "auto" },
+            position: { width: 820, height: "auto" },
             actions: {
                 openSheet: HomerulePartyOverview.onOpenSheet,
                 panToToken: HomerulePartyOverview.onPanToToken,
@@ -3039,6 +3143,41 @@ function partyOverviewClass()
         };
 
         sortByWounds = false;
+        rollRefreshTimer = null;
+        rollRefreshAt = Infinity;
+        rollCache = null;
+
+        _onRender(context, options)
+        {
+            super._onRender(context, options);
+            this.scheduleRollExpiry();
+        }
+
+        scheduleRollExpiry()
+        {
+            const deadline = this.rollCache?.nextExpiry ?? Infinity;
+            if (deadline === this.rollRefreshAt) return;
+            clearTimeout(this.rollRefreshTimer);
+            this.rollRefreshTimer = null;
+            this.rollRefreshAt = deadline;
+            if (!Number.isFinite(deadline)) return;
+            this.rollRefreshTimer = setTimeout(() => {
+                this.rollRefreshTimer = null;
+                this.rollRefreshAt = Infinity;
+                if (!this.rendered || !this.rollCache) return;
+                if (this.rollCache.expire()) partyRefresh();
+                this.scheduleRollExpiry();
+            }, Math.max(1, deadline - Date.now()));
+        }
+
+        async close(options = {})
+        {
+            clearTimeout(this.rollRefreshTimer);
+            this.rollRefreshTimer = null;
+            this.rollRefreshAt = Infinity;
+            this.rollCache = null;
+            return super.close(options);
+        }
 
         get title()
         {
@@ -3047,7 +3186,12 @@ function partyOverviewClass()
 
         async _prepareContext()
         {
-            return { rows: partyMembers().map(partyRow) };
+            const members = partyMembers();
+            const ids = members.map(actor => actor.id);
+            if (!this.rollCache?.matchesMembers(ids))
+                this.rollCache = new PartySkillRollCache(game.messages?.values() ?? [], ids);
+            this.rollCache.expire();
+            return { rows: members.map(actor => ({ ...partyRow(actor), skillRolls: this.rollCache.stats.get(actor.id) })) };
         }
 
         async _renderHTML(context)
@@ -3096,6 +3240,7 @@ function partyOverviewClass()
 
 function openPartyOverview()
 {
+    if (!game.user?.isGM) return;
     partyApp ??= new (partyOverviewClass())();
     return partyApp.render({ force: true });
 }
@@ -3147,14 +3292,20 @@ Hooks.on("getSceneControlButtons", controls =>
 });
 
 /** Правка персонажа партии или его эффектов — перерисовать открытое окно (не чаще раза в 150 мс). */
+function partyRefresh()
+{
+    if (!partyApp?.rendered) return;
+    partyRerender ??= foundry.utils.debounce(() => partyApp?.rendered && partyApp.render(), 150);
+    partyRerender();
+}
+
 function partyChanged(actor)
 {
     if (!partyApp?.rendered || !actor || !partyMembers().some(member => member.id === actor.id))
     {
         return;
     }
-    partyRerender ??= foundry.utils.debounce(() => partyApp?.rendered && partyApp.render(), 150);
-    partyRerender();
+    partyRefresh();
 }
 
 Hooks.on("updateActor", actor => partyChanged(actor));
@@ -3163,6 +3314,17 @@ for (const hook of ["createActiveEffect", "updateActiveEffect", "deleteActiveEff
     Hooks.on(hook, effect => partyChanged(effect?.parent?.documentName === "Actor" ? effect.parent : null));
 }
 Hooks.on("updateUser", () => partyApp?.rendered && partyApp.render());
+for (const hook of ["createChatMessage", "updateChatMessage", "deleteChatMessage"])
+{
+    Hooks.on(hook, message => {
+        if (!partyApp?.rendered || !partyApp.rollCache) return;
+        const changed = hook === "deleteChatMessage"
+            ? partyApp.rollCache.remove(message?.id) : partyApp.rollCache.update(message);
+        if (!changed) return;
+        partyApp.scheduleRollExpiry();
+        partyRefresh();
+    });
+}
 
 /**
  * Удобство 8. Рывок из меню токена.
@@ -3738,3 +3900,139 @@ function applyMountedVsMounted(dialog, target)
         dialog.tooltips.add("modifier", -10, "Скакун противника крупнее (всадник против всадника)");
     }
 }
+
+// Ставка Ранальда при покупке чуда.
+(() => {
+const MODULE = "wfrp4e-homerules";
+const pendingUpdates = new Map();
+
+function isRanaldPriest(actor) {
+  const devotions = actor.itemTags.talent.filter(t => /благословение|божественное вмешательство|\bbless\b|\binvoke\b/i.test(t.name));
+  const names = [actor.system.details.god?.value, ...devotions.map(t => t.name)];
+  return names.some(value => /ранальд|\branald/i.test(value ?? ""));
+}
+
+function quote(base, test) {
+  const sl = Number(test.result.SL);
+  if (!Number.isInteger(sl) || !["success", "failure"].includes(test.result.outcome)) {
+    throw new Error("Не удалось прочитать результат молитвословия.");
+  }
+  const failed = test.result.outcome === "failure";
+  return { xp: failed ? base + 10 * Math.max(0, -sl) : base / 2, sin: Number(failed) };
+}
+
+function choose(title, content, choices) {
+  return foundry.applications.api.DialogV2.wait({
+    window: { title }, content, modal: true, rejectClose: false,
+    buttons: choices.map(([action, label], index) => ({
+      action, label, default: index === 0, callback: () => action
+    }))
+  });
+}
+
+async function wager(actor, base) {
+  const names = [game.i18n.localize("NAME.Pray"), "Молитвословие", "Pray"];
+  const skill = actor.itemTags.skill.find(s => names.some(n => n.toLowerCase() === s.name.toLowerCase()));
+  if (!skill) throw new Error("В листе отсутствует навык молитвословия.");
+  const test = await actor.setupSkill(skill, {
+    fields: { difficulty: "difficult" }, skipTargets: true, skipDialog: true,
+    appendTitle: " — Ставка Ранальда"
+  });
+  // The purchase dialog owns the fortune decision. Disable duplicate actions on chat cards.
+  test.context.fortuneUsedReroll = true;
+  test.context.fortuneUsedAddSL = true;
+  await test.roll();
+  let price = quote(base, test);
+  if (price.sin && actor.system.status.fortune.value > 0) {
+    const answer = await choose("Ставка Ранальда",
+      "<p>Провал (" + Number(test.result.SL) + " УУ). Цена: " + price.xp +
+      " опыта и 1 пункт греховности.</p>",
+      [["accept", "Принять результат"], ["reroll", "Перебросить за 1 удачу"]]);
+    if (answer === "reroll") {
+      const fortune = actor.system.status.fortune.value;
+      if (fortune > 0) {
+        await actor.update({ "system.status.fortune.value": fortune - 1 });
+        await test.reroll();
+        price = quote(base, test);
+      }
+    }
+  }
+  return price;
+}
+
+async function settle(actor, item, receipt) {
+  const { xp, sin, id } = receipt;
+  const experience = actor.system.details.experience;
+  // The receipt and both costs are committed in one actor update.
+  if (actor.getFlag(MODULE, "ranaldPaid")?.[id]) return;
+  const spent = experience.spent + xp;
+  const log = actor.system.addToExpLog(xp, item.name + (sin ? " — ставка Ранальда, +1 греховность" : " — получение чуда"), spent);
+  const update = {
+    ["flags." + MODULE + ".ranaldPaid." + id]: true,
+    "system.details.experience.spent": spent, "system.details.experience.log": log
+  };
+  if (sin) update["system.status.sin.value"] = actor.system.status.sin.value + sin;
+  await actor.update(update);
+  ui.notifications.info(item.name + ": " + xp + " опыта" + (sin ? ", +1 греховность." : "."));
+}
+
+function finish(item) {
+  const receipt = item.getFlag(MODULE, "ranaldPurchase");
+  const actor = item.actor;
+  if (!actor || !receipt || receipt.user !== game.user.id || actor.getFlag(MODULE, "ranaldPaid")?.[receipt.id]) return;
+  const previous = pendingUpdates.get(actor.uuid) ?? Promise.resolve();
+  const task = previous.then(() => settle(actor, item, receipt)).catch(error => {
+    console.error(MODULE, error);
+    ui.notifications.error("Не удалось записать цену чуда. После перезагрузки запись будет повторена.");
+  });
+  pendingUpdates.set(actor.uuid, task);
+  task.finally(() => { if (pendingUpdates.get(actor.uuid) === task) pendingUpdates.delete(actor.uuid); });
+}
+
+Hooks.once("init", () => {
+  if (game.system?.id !== "wfrp4e") return;
+  game.settings.register(MODULE, "ranaldWager", {
+    name: "Ставка Ранальда при покупке чуда",
+    hint: "Жрец может помолиться при покупке чуда и перебросить провал за удачу.",
+    scope: "world", config: true, type: Boolean, default: true
+  });
+  if (game.modules.get("wfrp4e-ranald-wager")?.active) return;
+  const prayer = CONFIG.Item.dataModels.prayer.prototype;
+  const original = prayer._preCreate;
+  const parent = Object.getPrototypeOf(prayer);
+  prayer._preCreate = async function(data, options, user) {
+    const item = this.parent;
+    // A copy dragged from another sheet must never reuse that purchase receipt.
+    if (item.getFlag(MODULE, "ranaldPurchase")) {
+      item.updateSource({ ["flags." + MODULE + ".-=ranaldPurchase"]: null });
+    }
+    const actor = item.actor;
+    if (!game.settings.get(MODULE, "ranaldWager") || actor?.type !== "character" || this.type.value !== "miracle" || !isRanaldPriest(actor)) {
+      return original.call(this, data, options, user);
+    }
+    // In WFRP4e PrayerModel adds only the cost dialog after the inherited pre-create work.
+    await parent._preCreate.call(this, data, options, user);
+    const base = 100 * actor.itemTags.prayer.filter(p => p.system.type.value === "miracle").length;
+    if (!base) return;
+    const answer = await choose(game.i18n.localize("DIALOG.GainPrayer"),
+      "<p>" + game.i18n.format("DIALOG.GainPrayerContent", { xp: base }) +
+      "</p><p>Ставка Ранальда: молитвословие (−10). Успех — половина цены. " +
+      "Провал — 1 пункт греховности и ещё 10 опыта за каждый отрицательный УУ.</p>",
+      [["pay", "Ок"], ["wager", "Ставка Ранальда"], ["free", "Бесплатно"]]);
+    if (answer === "free") return;
+    if (answer !== "pay" && answer !== "wager") throw new Error("Покупка чуда отменена.");
+    const price = answer === "wager" ? await wager(actor, base) : { xp: base, sin: 0 };
+    item.updateSource({ ["flags." + MODULE + ".ranaldPurchase"]: {
+      ...price, id: foundry.utils.randomID(), user: game.user.id
+    } });
+  };
+Hooks.on("createItem", finish);
+Hooks.once("ready", () => {
+  if (game.system?.id !== "wfrp4e") return;
+  for (const actor of game.actors.contents) {
+    if (actor.isOwner) for (const item of actor.items) finish(item);
+  }
+});
+
+});
+})();
