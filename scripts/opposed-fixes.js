@@ -1,74 +1,21 @@
 /**
- * Встречные проверки и танцы с мечом.
+ * Танцы с мечом и урон из меню чата.
  *
- * 1. Групповое преимущество за победу в защите (домашнее правило). По «Всеоружию»
- *    преимущество получает победитель проверки, которую начал сам; GM Toolkit так и
- *    считает. С настройкой +1 получает и сторона защитника. Начисляет ведущий, когда
- *    в чате появляется карточка результата. Отметка лежит на карточке противостояния:
- *    она одна на атаку и цель и переживает перебросы.
- *    «Таран» и «Уловка» из Token Action HUD дают защитнику +1 сами — их пропускаем.
- *
- * 2. Танец с мечом (модуль wfrp4e-helf) запоминает первую проверку, поэтому переброс и
+ * 1. Танец с мечом (модуль wfrp4e-helf) запоминает первую проверку, поэтому переброс и
  *    +1 УУ за удачу ничего не меняли. Выдаём новую карточку его же кодом, но с новой
  *    проверкой, а старую гасим, чтобы с неё не наложили прежний эффект.
  *
- * 3. Пункты «применить урон» в меню чата зовут OpposedHandler.updateOpposedMessage,
+ * 2. Пункты «применить урон» в меню чата зовут OpposedHandler.updateOpposedMessage,
  *    которого в wfrp4e 10.2.1 нет: здоровье уходило, а карточка молчала.
  */
 (() => {
 const MODULE = "wfrp4e-homerules";
-const SETTING = "defenderGroupAdvantage";
-const AWARDED = "defenceAdvantage";
 const DANCE = "wfrp4e-helf.technique";
 const REPLACED = "techniqueReplaced";
 
-Hooks.once("init", () => {
-  game.settings.register(MODULE, SETTING, {
-    name: "Групповое преимущество за победу в защите",
-    hint: "При групповом преимуществе сторона защитника получает +1, если он победил во встречной проверке, которую начал противник. Действует в бою для обеих сторон, один раз за атаку. Если после переброса защитник проиграл, +1 снимается. По книге преимущество получает только тот, кто начал проверку.",
-    scope: "world", config: true, type: Boolean, default: true
-  });
-});
-
-const isActiveGM = () => game.users.activeGM?.id === game.user.id;
 const report = e => console.error(MODULE + " |", e);
 
-/* ---------- 1. Преимущество защитнику ---------- */
-
-const optionsOf = test => ({ ...test?.data?.preData?.options, ...test?.data?.result?.options });
-const fighting = actor => game.combats.some(combat => combat.active && combat.started
-  && combat.combatants.some(combatant => combatant.actor?.uuid === actor.uuid));
-
-let queue = Promise.resolve(); // два результата подряд не должны затереть друг друга
-
-async function settleDefence(message) {
-  const opposed = message.system.opposedTest;
-  const { attackerTest, defenderTest } = opposed;
-  const handler = game.messages.get(message.system.handlerId);
-  const defender = defenderTest?.actor;
-  if (!handler || !defender || !attackerTest?.actor) return;
-
-  const { isBatter, isTrick } = optionsOf(attackerTest).tah ?? {};
-  const won = opposed.result.winner === "defender" && !defenderTest.context.unopposed
-    && !isBatter && !isTrick && !optionsOf(defenderTest).preventAdvantage
-    && fighting(attackerTest.actor) && fighting(defender);
-  const awarded = Boolean(handler.getFlag(MODULE, AWARDED));
-  if (won === awarded) return;
-  if (!won && opposed.result.winner === "defender") return; // бой кончился, победа осталась
-
-  const group = defender.advantageGroup;
-  const current = Number(game.settings.get("wfrp4e", "groupAdvantageValues")[group]) || 0;
-  await handler.setFlag(MODULE, AWARDED, won);
-  await game.wfrp4e.utility.updateGroupAdvantage({ [group]: Math.max(0, current + (won ? 1 : -1)) });
-}
-
-Hooks.on("createChatMessage", message => {
-  if (message.type !== "opposed" || !isActiveGM()) return;
-  if (!game.settings.get(MODULE, SETTING) || !game.settings.get("wfrp4e", "useGroupAdvantage")) return;
-  queue = queue.then(() => settleDefence(message)).catch(report);
-});
-
-/* ---------- 2. Танцы с мечом ---------- */
+/* ---------- 1. Танцы с мечом ---------- */
 
 const danceCard = testId => game.messages.contents.findLast(card => card.type === DANCE
   && !card.getFlag(MODULE, REPLACED) && card.system.testMessageUuid?.endsWith("." + testId));
@@ -122,7 +69,7 @@ Hooks.on("updateChatMessage", (message, changes, options, userId) => {
   redance(card, message, now.failed, sl).catch(report);
 });
 
-/* ---------- 3. Урон из меню чата ---------- */
+/* ---------- 2. Урон из меню чата ---------- */
 
 Hooks.once("ready", () => {
   const handler = game.wfrp4e?.opposedHandler;

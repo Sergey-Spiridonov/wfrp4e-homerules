@@ -6,14 +6,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SRC = (ROOT / "scripts/opposed-fixes.js").read_text(encoding="utf-8")
 MUT = [
-    ('type: Boolean, default: true', 'type: Boolean, default: false'), ("...test?.data?.preData?.options, ", ""), (", ...test?.data?.result?.options", ""),
-    ("combat.active && ", ""), (" && combat.started", ""), ("combatant.actor?.uuid", "combatant.actor.uuid"),
-    ("if (!handler || !defender", "if (!defender"), (' && !defenderTest.context.unopposed', ""), ("!isBatter && ", ""), ("!isTrick && ", ""),
-    (" && !optionsOf(defenderTest).preventAdvantage", ""), ("fighting(attackerTest.actor) && ", ""), (" && fighting(defender)", ""),
-    ("if (won === awarded) return;", ""), ('if (!won && opposed.result.winner === "defender") return;', ""), ("Math.max(0, ", "("),
-    ("(won ? 1 : -1)", "1"), ("await handler.setFlag(MODULE, AWARDED, won);", ""), ("|| !isActiveGM()) return;", ") return;"),
-    ('message.type !== "opposed" || ', ""), ("!game.settings.get(MODULE, SETTING) || ", ""), (' || !game.settings.get("wfrp4e", "useGroupAdvantage")', ""),
-    ("queue = queue.then(() => settleDefence(message)).catch(report);", "settleDefence(message).catch(report);"),
     ("&& !card.getFlag(MODULE, REPLACED) ", ""), ('=== "failure"', '=== "success"'), ('card.canUserModify(user, "update")', "true"),
     ("return doer?.id === game.user.id;", "return true;"), ('if (typeof dance?._performUsage !== "function" ', "if (false "),
     ("[`flags.${MODULE}.${REPLACED}`]: true", ""), ('["failed", "roll", "baseSL", "SL"].every', '["roll", "baseSL", "SL"].every'),
