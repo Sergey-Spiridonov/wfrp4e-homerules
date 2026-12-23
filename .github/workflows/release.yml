@@ -33,6 +33,7 @@ jobs:
           node tests/stand-sheet-windows.js
           node tests/stand-table-fixes.js
           node tests/stand-opposed-fixes.js
+          node tests/stand-test-fixes.js
 
       - name: module.json выпуска (версия из метки, ссылка на архив этой версии)
         run: |

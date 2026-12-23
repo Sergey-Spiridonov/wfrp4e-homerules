@@ -41,6 +41,7 @@
 import "./sheet-windows.js";
 import "./table-fixes.js";
 import "./opposed-fixes.js";
+import "./test-fixes.js";
 
 const MODULE = "wfrp4e-homerules";
 const SETTING = "slayerDeflect";
