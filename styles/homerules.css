@@ -520,3 +520,23 @@ body:not(.no-theme):not(.theme-light) .warhammer.application.roll-dialog-v2 .dia
     min-height: 2rem;
     line-height: normal;
 }
+
+/* Напоминание о «Безжалостном ударе» и переброс по «Благословению везения». */
+.chat-message .homerule-strike-note {
+    display: block;
+    margin-top: 0.15rem;
+    font-size: var(--font-size-12, 12px);
+    font-style: italic;
+}
+
+.chat-message a.homerule-blessing {
+    display: block;
+    margin-top: 0.25rem;
+    text-align: center;
+}
+
+.chat-message a.homerule-blessing.nulled {
+    text-decoration: line-through;
+    opacity: 0.6;
+    pointer-events: none;
+}

@@ -39,6 +39,7 @@
 
 // Импортом, а не строкой в module.json: список файлов манифеста сервер перечитывает только при перезапуске.
 import "./sheet-windows.js";
+import "./table-fixes.js";
 
 const MODULE = "wfrp4e-homerules";
 const SETTING = "slayerDeflect";

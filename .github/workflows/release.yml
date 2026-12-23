@@ -31,6 +31,7 @@ jobs:
           node tests/stand-sprint-palm.js
           node tests/stand-burning-head.js
           node tests/stand-sheet-windows.js
+          node tests/stand-table-fixes.js
 
       - name: module.json выпуска (версия из метки, ссылка на архив этой версии)
         run: |

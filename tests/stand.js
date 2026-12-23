@@ -106,7 +106,7 @@ const ctx = {
 };
 vm.createContext(ctx);
 // Импорт соседнего файла vm не понимает; у него свой стенд — stand-sheet-windows.js.
-vm.runInContext(fs.readFileSync(SRC, "utf8").replace(/^import .*$/m, ""), ctx, { filename: "homerules.js" });
+vm.runInContext(fs.readFileSync(SRC, "utf8").replace(/^import .*$/gm, ""), ctx, { filename: "homerules.js" });
 hooks.once.init.forEach(f => f());
 const render = (app, element) => hooks.on.renderActorSheetV2.forEach(f => f(app, element));
 
