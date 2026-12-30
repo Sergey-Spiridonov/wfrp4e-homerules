@@ -44,6 +44,7 @@ import "./opposed-fixes.js";
 import "./test-fixes.js";
 import "./combat-fixes.js";
 import "./damage-fixes.js";
+import "./corruption-prompt.js";
 
 const MODULE = "wfrp4e-homerules";
 const SETTING = "slayerDeflect";
